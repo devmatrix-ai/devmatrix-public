@@ -1161,6 +1161,20 @@ MEASURER_OF_BASIS = {"compile": "devmatrix", "qa_run": "devmatrix", "client_run"
 #: proofs: a seal over it states no count of tests proven not applicable.
 QA_RUN_REPORT_SCHEMAS = ("qa-run-report/1", "qa-run-report/2")
 QA_RUN_REPORT_WITHOUT_PROOFS = "qa-run-report/1"
+#: The QA run report versions a sealed projection (seal-statement/8) may be
+#: made from: a completed run's. From qa-run-report/4 each module names the
+#: tests it did not judge; a qa-run-report/5 is projected as its /4 reading.
+QA_RUN_SOURCE_SCHEMAS = ("qa-run-report/1", "qa-run-report/2", "qa-run-report/4", "qa-run-report/5")
+_QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]*)")
+#: The fields of one test a sealed QA run report did not judge, exactly.
+SEALED_NOT_JUDGED_FIELDS = frozenset({"id", "tier", "tier_category", "why", "cause"})
+#: Why a test was not judged, and what kept a not-probed test from running:
+#: DevMatrix's test run cannot exercise it yet (``not_supported``), could not
+#: prepare a request for it (``not_prepared``), could not set up the data it
+#: needs (``insufficient_data``) or stopped on its own error (``run_error``);
+#: or the application does not expose what it checks (``surface_absent``).
+NOT_JUDGED_WHY = ("not_probed", "surface_absent")
+NOT_JUDGED_CAUSES = ("not_supported", "insufficient_data", "not_prepared", "surface_absent", "run_error")
 #: What a seal says when it does not state its tests proven not applicable.
 PROOFS_NOT_STATED = "This seal does not state its tests proven not applicable."
 #: What a seal says when it does not state how many tests were not judged.
@@ -3092,6 +3106,17 @@ _QA_RUN_FIELDS = frozenset({
 _QA_RUN_8_FIELDS = _QA_RUN_FIELDS | {"source_schema_id"}
 
 
+def _unknown_source(source: object) -> str:
+    """Why a sealed projection's source version is refused: a report version
+    newer than this verifier reads is named as such, so a seal made on a
+    newer format reads «update the verifier», never as a forged seal."""
+    newest = max(int(schema.rsplit("/", 1)[1]) for schema in QA_RUN_SOURCE_SCHEMAS)
+    matched = _QA_RUN_REPORT_VERSION.fullmatch(source) if isinstance(source, str) else None
+    if matched is not None and int(matched.group(1)) > newest:
+        return f"names a QA run report of a newer format ({source}) than this verifier reads: update the verifier"
+    return "names a QA run report projected from an unknown version"
+
+
 def _report_predates_proofs(sealed: dict) -> bool:
     """Whether the QA run report a service rests on predates proofs: its
     version (seal-statement/7), or the version its sealed projection was made
@@ -3126,8 +3151,8 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
     if version == SEAL_STATEMENT_WITH_TEST_IDS:
         if run["report_schema_id"] != QA_RUN_REPORT_SEALED:
             return Failure(f"names a QA run report that is not a {QA_RUN_REPORT_SEALED}", "qa_run_binding")
-        if run["source_schema_id"] not in QA_RUN_REPORT_SCHEMAS:
-            return Failure("names a QA run report projected from an unknown version", "qa_run_binding")
+        if run["source_schema_id"] not in QA_RUN_SOURCE_SCHEMAS:
+            return Failure(_unknown_source(run["source_schema_id"]), "qa_run_binding")
     elif run["report_schema_id"] not in QA_RUN_REPORT_SCHEMAS:
         return Failure(f"names a QA run report of an unknown version {run['report_schema_id']!r}", "qa_run_binding")
     if not (isinstance(run["report_sha256"], str) and _HEX64_ONLY.fullmatch(run["report_sha256"])):
@@ -3602,9 +3627,10 @@ def _report_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
     reds = report.get("reds")
     suite = report.get("emitted_suite")
     if run["report_schema_id"] == QA_RUN_REPORT_SEALED:
-        problem = _sealed_reds_problem(report, sealed["failed_tests"])
-        if problem is not None:
-            return failures + [Failure(f"{label}: {problem}", "evidence_tampered")]
+        for problem in (_sealed_reds_problem(report, sealed["failed_tests"]),
+                        _sealed_not_judged_problem(report, sealed["not_judged_tests"])):
+            if problem is not None:
+                return failures + [Failure(f"{label}: {problem}", "evidence_tampered")]
     elif not isinstance(reds, list) or not all(isinstance(red, dict) and isinstance(red.get("name"), str) for red in reds):
         return failures + [Failure(f"{label}: the QA run report names no reds", "evidence_tampered")]
     elif sorted(red["name"] for red in reds) != sealed["failed_tests"]:
@@ -3661,6 +3687,56 @@ def _sealed_reds_problem(report: dict, failed: list) -> str | None:
         return "the seal's failed tests are not the sealed QA run report's reds, by id"
     if reds != named:
         return "a failed test the seal names has another module, tier or family than its red in the sealed QA run report"
+    return None
+
+
+def _not_judged_rows_hold(rows: object) -> bool:
+    """Whether ``rows`` are each a test a sealed QA run report did not
+    judge: a tier's tenant name, its family, an opaque id and why (not
+    probed, with what kept it from running, or its surface absent, with no
+    cause)."""
+    return isinstance(rows, list) and all(
+        isinstance(row, dict) and set(row) == SEALED_NOT_JUDGED_FIELDS
+        and all(isinstance(row[f], str) and row[f] and row[f].isprintable() for f in ("id", "tier", "tier_category"))
+        and row["tier_category"] in UTS_FAMILIES and _TEST_ID.fullmatch(row["id"]) is not None
+        and row["why"] in NOT_JUDGED_WHY
+        and (row["why"] == "not_probed") == (isinstance(row["cause"], str) and bool(row["cause"]))
+        and (row["cause"] is None or row["cause"] in NOT_JUDGED_CAUSES)
+        for row in rows
+    )
+
+
+def _sealed_not_judged_problem(report: dict, not_judged: list) -> str | None:
+    """Why the tests a sealed QA run report did not judge are not the UTS
+    tests the seal names not judged, or ``None``: in each module's ruling,
+    the rows hold (:func:`_not_judged_rows_hold`), in the order of their
+    canonical bytes, no id twice; their ids are the UTS ids the seal names
+    not judged, each with the module it sits in and the same tier and
+    family. A report made before qa-run-report/4 rules no module, and the
+    seal names no UTS test not judged. Nothing the report holds is repeated
+    in the text."""
+    rows_by_id: dict[str, tuple[str, str, str]] = {}
+    modules = report.get("modules")
+    for module in modules if isinstance(modules, list) else []:
+        judgement = module.get("judgement") if isinstance(module, dict) else None
+        if judgement is None:
+            continue
+        rows = judgement.get("not_judged") if isinstance(judgement, dict) else None
+        if not (isinstance(module.get("module_id"), str) and _not_judged_rows_hold(rows)):
+            return "the sealed QA run report's tests not judged are not each a test reference with why"
+        keys = [_test_ref_bytes(row) for row in rows]
+        if keys != sorted(set(keys)):
+            return "the sealed QA run report's tests not judged are not each once, in order"
+        for row in rows:
+            if row["id"] in rows_by_id:
+                return "the sealed QA run report names a test not judged twice"
+            rows_by_id[row["id"]] = (module["module_id"], row["tier"], row["tier_category"])
+    named = {ref["id"]: (ref["module_id"], ref["tier"], ref["tier_category"])
+             for ref in not_judged if ref["kind"] == "uts"}
+    if set(rows_by_id) != set(named):
+        return "the UTS tests not judged are not the sealed QA run report's, by id"
+    if rows_by_id != named:
+        return "a test not judged has another module, tier or family than in the sealed QA run report"
     return None
 
 

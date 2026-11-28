@@ -14,6 +14,18 @@
 
 ## Verifier
 
+- **A seal over a QA run that names the tests it did not judge verifies.**
+  A `seal-statement/8` service may rest on a QA run report of version 1, 2, 4
+  or 5. From version 4 the sealed report names, per module, each test it did
+  not judge and why. With `--evidence`, those tests must be exactly the ones
+  the seal names not judged, each with the same module, tier and family, and
+  why: not probed, with a cause of DevMatrix's test run (`not_supported`,
+  `not_prepared`, `insufficient_data`, `run_error`) or the application not
+  exposing what the test checks (`surface_absent`), or its surface absent,
+  with none. A
+  report that drops or adds one fails as evidence tampered with. A report of a
+  newer version than the verifier reads fails with «a newer format … update
+  the verifier», never as a forged seal.
 - **A key that verifies states when it started signing.** Reading
   `keys.json`, or a published keys document with `refresh_keys.py`, refuses
   an active or retired key whose `created_at` is not an ISO 8601 instant

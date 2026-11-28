@@ -597,6 +597,58 @@
         "evidence_tampered"
       ],
       "seal": "v8_qa_run_sealed_red_not_printable/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_judged_names_its_tests_not_judged/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_judged_names_its_tests_not_judged/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_qa_run_judged_names_its_tests_not_judged",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_qa_run_judged_names_its_tests_not_judged/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_judged_report_drops_a_test_not_judged/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_judged_report_drops_a_test_not_judged/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_judged_report_drops_a_test_not_judged",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v8_qa_run_judged_report_drops_a_test_not_judged/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_listed_seals_its_passes_by_count/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_listed_seals_its_passes_by_count/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_qa_run_listed_seals_its_passes_by_count",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_qa_run_listed_seals_its_passes_by_count/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_source_of_a_newer_format/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_source_of_a_newer_format/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_source_of_a_newer_format",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "qa_run_binding"
+      ],
+      "seal": "v8_qa_run_source_of_a_newer_format/seal"
     }
   ]
 }

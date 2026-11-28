@@ -281,8 +281,11 @@ class ASealOfStatement8(unittest.TestCase):
             ("no source version", lambda run: run.pop("source_schema_id"), "rests on a QA run it does not state exactly"),
             ("an unsealed report", lambda run: run.update(report_schema_id="qa-run-report/2"),
              f"names a QA run report that is not a {vf.QA_RUN_REPORT_SEALED}"),
-            ("an unknown source", lambda run: run.update(source_schema_id="qa-run-report/9"),
+            ("an unknown source", lambda run: run.update(source_schema_id="qa-run-report/3"),
              "names a QA run report projected from an unknown version"),
+            ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/9"),
+             "names a QA run report of a newer format (qa-run-report/9) than this verifier reads: "
+             "update the verifier"),
         ):
             with self.subTest(case=case):
                 build = _qa_build()
