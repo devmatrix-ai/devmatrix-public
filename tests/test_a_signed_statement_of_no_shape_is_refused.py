@@ -25,7 +25,7 @@ VERIFIED = (
 )
 KEY = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"a statement of no shape: the test key").digest())
 #: What each value of a document is replaced with.
-OTHER = (None, 5, 1.5, True, [], {}, "x", ["x"], {"a": 1}, [[]])
+OTHER = (None, 5, 1.5, True, [], {}, "x", ["x"], {"a": 1}, [[]], "\ud800")
 
 
 def paths(value: object, at: tuple = ()) -> Iterator[tuple]:
@@ -51,7 +51,7 @@ def edits(document: object) -> Iterator[tuple[str, object]]:
                 del held[at[-1]]
             else:
                 held[at[-1]] = other
-            yield f"{at} {'gone' if gone else other!r}", changed
+            yield f"{at} {'gone' if gone else repr(other)}", changed
 
 
 def keys_document() -> dict:
@@ -127,19 +127,58 @@ class AStatementOfNoShape(unittest.TestCase):
             {"platform": None}, {"services": []}, {"services": ["x"]}, {"services": None},
             {"services": [service | {"name": 5}]}, {"services": [service | {"verification": ["x"]}]},
             {"services": [service | {"basis": ["x"]}]},
-            {"services": [{key: value for key, value in service.items() if key != "proven_not_applicable_count"}]},
+            {"services": [service | {"merkle_root": ""}]},
         ):
             with self.subTest(change=sorted(change)):
                 self.assertEqual(self._judged(seal, evidence, downloads, statement | change), ["statement_version"])
 
+    def test_a_statement_lacking_what_every_version_states_is_refused_by_its_class(self) -> None:
+        """MUT-RED: a field off its list of texts."""
+        fields = [("seal_hash",), ("sealed_at",), ("platform", "spec_hash"), ("services",)] + [
+            ("services", 0, *rest) for rest in (
+                ("name",), ("spec_hash",), ("merkle_root",), ("build_fingerprint",), ("fingerprint_attestation",),
+                ("evidence",), ("evidence", "key_id"), ("evidence", "verify_key"), ("evidence", "content_hash"),
+                ("evidence", "signature"))]
+        of_basis = [("services", 0, "proven_not_applicable_count"), ("services", 0, "proof_rows_sha256")]
+        for name in ("v4_share_met", "v6_self_attested_client", "v7_compile_devmatrix"):
+            seal, evidence, downloads, statement = self._vector(name)
+            edited = dict(edits(statement))
+            for at in fields + (of_basis if name.startswith("v7") else []):
+                # sealed_at is read first, against the key's window.
+                expected = ["key"] if at == ("sealed_at",) else ["statement_version"]
+                with self.subTest(vector=name, gone=at):
+                    self.assertEqual(self._judged(seal, evidence, downloads, edited[f"{at} gone"]), expected)
+
+    def test_a_document_holding_half_a_surrogate_pair_is_not_read(self) -> None:
+        """MUT-RED: do not ask whether it is Unicode."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        self.assertEqual(self._judged(seal, evidence, downloads, statement | {"schema_id": "\ud800"}), ["signature"])
+
     def test_no_keys_file_stops_its_reader(self) -> None:
-        """Read whole, or refused by ``ValueError``."""
-        read = 0
+        """Refused by name, or read and a seal checked against it. MUT-RED: a
+        status that is not text read; a file nested too deep read."""
+        seal, evidence, downloads, statement = self._vector("v6_self_attested_client")
+        path, refused = self.work / "keys.json", 0
         for what, changed in edits(keys_document()):
-            with self.subTest(edit=what), contextlib.suppress(ValueError):
-                vf.trusted_keys_of(changed, "keys")
-            read += 1
-        self.assertGreater(read, 100)
+            path.write_text(json.dumps(changed))
+            with self.subTest(edit=what), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    self.trusted = vf.load_trusted_keys(path)
+                except SystemExit as stop:
+                    self.assertEqual(stop.code, 1)
+                    refused += 1
+                    continue
+                for key_id in (statement["key_id"], *OTHER):
+                    self._judged(seal, evidence, downloads, statement | {"key_id": key_id})
+        self.assertGreater(refused, 50)
+
+    def test_a_keys_file_nested_too_deep_is_refused(self) -> None:
+        path = self.work / "keys.json"
+        path.write_bytes(b"[" * 200_000)
+        with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit) as stop:
+            vf.load_trusted_keys(path)
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("keys file refused", said.getvalue())
 
 
 if __name__ == "__main__":

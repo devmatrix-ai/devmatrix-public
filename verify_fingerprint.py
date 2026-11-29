@@ -123,10 +123,21 @@ def sha256_directory(dirpath: Path) -> str:
     return sha256.hexdigest()
 
 
+def parsed_json(data: bytes) -> object:
+    """The JSON document ``data`` holds. ``ValueError`` when it is not JSON, is
+    nested too deep to read or holds a text that is not Unicode (half a
+    surrogate pair), so no file stops a run before its verdict."""
+    try:
+        document = json.loads(data)
+        json.dumps(document, ensure_ascii=False).encode("utf-8")
+    except RecursionError:
+        raise ValueError("nested too deep to read") from None
+    return document
+
+
 def read_json(filepath: Path) -> dict:
     """Read a JSON object from ``filepath``."""
-    with open(filepath, encoding="utf-8") as f:
-        data = json.load(f)
+    data = parsed_json(filepath.read_bytes())
     if not isinstance(data, dict):
         raise ValueError(f"{filepath} does not hold a JSON object")
     return data
@@ -2240,22 +2251,47 @@ def read_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -> tuple
     return statement, lines
 
 
+#: The texts every statement this verifier reads states, whatever its version.
+_STATEMENT_TEXTS = ("seal_hash", "sealed_at")
+_PLATFORM_TEXTS = ("spec_hash",)
+_SERVICE_TEXTS = ("name", "spec_hash", "merkle_root", "build_fingerprint")
+_SERVICE_EVIDENCE_TEXTS = ("key_id", "verify_key", "content_hash", "signature")
+
+
+def _not_text(where: str, document: object, fields: tuple[str, ...]) -> str | None:
+    """The first of ``fields`` that ``document`` does not state as text."""
+    if not isinstance(document, dict):
+        return f"the seal statement does not state {where}"
+    for field in fields:
+        if not isinstance(document.get(field), str) or not document[field]:
+            return f"{where} in the seal statement does not state its {field} as text"
+    return None
+
+
 def _statement_shape_problem(statement: dict) -> str | None:
     """Why the signed statement is not the shape a seal statement of any
     version has, or ``None``. A signature says who wrote it, not what it
     holds."""
-    if not isinstance(statement.get("platform"), dict):
-        return "the seal statement does not state its platform"
+    problem = (_not_text("the seal", statement, _STATEMENT_TEXTS)
+               or _not_text("the platform", statement.get("platform"), _PLATFORM_TEXTS))
+    if problem is not None:
+        return problem
     services = statement.get("services")
     if not (isinstance(services, list) and services and all(isinstance(sealed, dict) for sealed in services)):
         return "the seal statement does not list its services"
     for sealed in services:
-        if not isinstance(sealed.get("name"), str):
-            return "the seal statement lists a service that does not state its name as text"
+        problem = (_not_text("a service", sealed, _SERVICE_TEXTS)
+                   or _not_text("a service's evidence", sealed.get("evidence"), _SERVICE_EVIDENCE_TEXTS))
+        if problem is not None:
+            return problem
+        if "fingerprint_attestation" not in sealed:
+            return "a service in the seal statement does not state its fingerprint attestation"
         for field in ("verification", "basis"):
             if sealed.get(field) is not None and not isinstance(sealed[field], str):
                 return f"the seal statement lists a service that does not state its {field} as text"
-        if statement["schema_id"] in SEAL_STATEMENTS_WITH_BASIS and "proven_not_applicable_count" not in sealed:
+        if statement["schema_id"] in SEAL_STATEMENTS_WITH_BASIS and not (
+            "proven_not_applicable_count" in sealed and "proof_rows_sha256" in sealed
+        ):
             return "the seal statement lists a service that does not state its proofs"
     return None
 
@@ -3516,8 +3552,8 @@ def _json_of(data: bytes) -> tuple[object, bool]:
     """The JSON document ``data`` holds and whether it parsed. Every parse
     failure, nesting too deep included, is a document that is not JSON."""
     try:
-        return json.loads(data), True
-    except (ValueError, RecursionError):
+        return parsed_json(data), True
+    except ValueError:
         return None, False
 
 

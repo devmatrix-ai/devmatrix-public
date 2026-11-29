@@ -139,6 +139,10 @@ def _statement(document: dict) -> dict:
             "verification": "devmatrix",
             "qa_score_hundredths": 9900,
             "grade": "A+",
+            "merkle_root": _hex("4"),
+            "build_fingerprint": _hex("5"),
+            "evidence": {"key_id": "compiler-test", "verify_key": _hex("6"), "content_hash": _hex("7"),
+                         "signature": "c2ln"},
             "fingerprint_attestation": {
                 "document_sha256": _digest(_bytes(document)),
                 "reproducible_sha256": document["reproducible_sha256"],
