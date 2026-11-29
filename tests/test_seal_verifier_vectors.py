@@ -16,7 +16,7 @@ VECTORS = ROOT / "conformance" / "seal-verifier-vectors"
 VECTORS_SCHEMA = "seal-verifier-vectors/2"
 #: sha256 over the set's files, as ``PIN.sha256`` states it: one line per
 #: file, ``<sha256>  <path>``, sorted by path, PIN.sha256 itself excluded.
-PINNED_SHA256 = "fa365a62ac22339feea6c293c311baf011b8639d2a2d95d43d391627678112ac"
+PINNED_SHA256 = "e7d3ff210e491f47448d4e880c24b6b3918620ece16c2e620b2b4cda3ce45e60"
 #: The bundled verdicts of a run with a keys file, and of one without.
 VERDICTS = frozenset({"VERIFIED", "FAILED"})
 VERDICTS_WITHOUT_KEYS = frozenset({"CONSISTENT_ORIGIN_NOT_CHECKED", "FAILED"})

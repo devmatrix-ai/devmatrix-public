@@ -1178,7 +1178,8 @@ QA_RUN_SOURCE_SCHEMAS = (
 #: percent, floored, on the run, and the score itself, in hundredths, on the
 #: service.
 QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9",)
-_QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]*)")
+#: At most four digits: a longer one is no version this verifier counts.
+_QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]{0,3})")
 #: The fields of one test a sealed QA run report did not judge, exactly.
 SEALED_NOT_JUDGED_FIELDS = frozenset({"id", "tier", "tier_category", "why", "cause"})
 #: Why a test was not judged, and what kept a not-probed test from running:
@@ -2711,6 +2712,9 @@ def _floor_problem(sealed: dict, version: str) -> Failure | None:
         return Failure("its failed tests are not each named once, in order", "statement_version")
     measurer = sealed.get("verification")
     if measurer == "devmatrix":
+        score = sealed.get("qa_score_hundredths")
+        if not isinstance(score, int) or isinstance(score, bool):
+            return Failure("is measured by DevMatrix and states no score", "basis_measurer")
         if sealed.get("self_attested_grade") is not None:
             return Failure("is measured by devmatrix and states a client grade", "basis_measurer")
         letter = sealed.get("grade")
@@ -3180,7 +3184,7 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
         return Failure("states QA run counts that do not hold", "qa_run_binding")
     hundredths = sealed.get("qa_score_hundredths")
     if run.get("source_schema_id") in QA_RUN_DECIMAL_SCHEMAS:
-        stated = _whole(hundredths) and hundredths <= 10000 and hundredths // 100 == score
+        stated = hundredths <= 10000 and hundredths // 100 == score
     else:
         stated = hundredths == score * 100
     if not stated:

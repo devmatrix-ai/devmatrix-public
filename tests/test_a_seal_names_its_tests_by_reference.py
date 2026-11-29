@@ -287,6 +287,8 @@ class ASealOfStatement8(unittest.TestCase):
             ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/10"),
              "names a QA run report of a newer format (qa-run-report/10) than this verifier reads: "
              "update the verifier"),
+            ("a version beyond counting", lambda run: run.update(source_schema_id="qa-run-report/" + "9" * 4301),
+             "names a QA run report projected from an unknown version"),
         ):
             with self.subTest(case=case):
                 build = _qa_build()
@@ -297,8 +299,7 @@ class ASealOfStatement8(unittest.TestCase):
         """MUT-RED: the whole number, the cap, the floor or the older versions'
         whole percent not checked."""
         for case, source, score, hundredths in (
-            ("a part of a hundredth", "qa-run-report/9", 91, 9150.0),
-            ("no score", "qa-run-report/9", 0, False),
+            ("below zero", "qa-run-report/9", 0, -1),
             ("above a hundred", "qa-run-report/9", 100, 10001),
             ("another whole percent", "qa-run-report/9", 90, 9150),
             ("two decimals before version 9", "qa-run-report/8", 91, 9150),
@@ -309,6 +310,19 @@ class ASealOfStatement8(unittest.TestCase):
                 service["qa_run"].update(source_schema_id=source, score_percent=score)
                 service["qa_score_hundredths"] = hundredths
                 self._refused(build, "states a score that is not its QA run's")
+
+    def test_a_score_the_seal_states_that_is_no_whole_number(self) -> None:
+        """MUT-RED: a number or a flag that equals the whole number taken for it."""
+        for source, score, hundredths in (
+            ("qa-run-report/9", 91, 9150.0), ("qa-run-report/8", 91, 9100.0),
+            ("qa-run-report/9", 0, False), ("qa-run-report/8", 0, False), ("qa-run-report/8", 91, None),
+        ):
+            with self.subTest(source=source, hundredths=hundredths):
+                build = _qa_build()
+                service = build.statement["services"][0]
+                service["qa_run"].update(source_schema_id=source, score_percent=score)
+                service["qa_score_hundredths"] = hundredths
+                self._refused(build, "is measured by DevMatrix and states no score")
 
     def test_a_source_report_that_predates_proofs_states_no_count(self) -> None:
         build = _qa_build()

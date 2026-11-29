@@ -715,6 +715,20 @@
         "evidence_tampered"
       ],
       "seal": "v8_qa_run_lists_one_test_twice/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_score_is_not_its_runs/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_score_is_not_its_runs/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_score_is_not_its_runs",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "qa_run_binding"
+      ],
+      "seal": "v8_qa_run_score_is_not_its_runs/seal"
     }
   ]
 }
