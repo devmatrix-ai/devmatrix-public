@@ -649,6 +649,72 @@
         "qa_run_binding"
       ],
       "seal": "v8_qa_run_source_of_a_newer_format/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_scored_to_two_decimals/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_scored_to_two_decimals/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_qa_run_scored_to_two_decimals",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_qa_run_scored_to_two_decimals/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_states_its_counts/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_states_its_counts/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_qa_run_states_its_counts",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_qa_run_states_its_counts/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_counts_are_not_its_lists/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_counts_are_not_its_lists/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_counts_are_not_its_lists",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v8_qa_run_counts_are_not_its_lists/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_counts_without_their_list/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_counts_without_their_list/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_counts_without_their_list",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v8_qa_run_counts_without_their_list/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_lists_one_test_twice/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_lists_one_test_twice/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_lists_one_test_twice",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v8_qa_run_lists_one_test_twice/seal"
     }
   ]
 }

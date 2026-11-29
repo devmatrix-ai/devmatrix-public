@@ -14,9 +14,17 @@
 
 ## Verifier
 
+- **A seal over a QA run report up to version 9 verifies.** A
+  `seal-statement/8` service may rest on a QA run report of version 1, 2 or 4
+  to 9. From version 9 the score has two decimals: the seal states it in
+  hundredths, and its whole percent on the run. A version 9 report may also
+  state what failed, what crashed and what is advisory apart, with the checks
+  outside the plan. With `--evidence` the three counts must be those of the
+  tests the report lists, and no test may be in two lists; otherwise the seal
+  fails as evidence tampered with. A report of a version above 9 fails with «a
+  newer format … update the verifier», never as tampering.
 - **A seal over a QA run that names the tests it did not judge verifies.**
-  A `seal-statement/8` service may rest on a QA run report of version 1, 2, 4
-  or 5. From version 4 the sealed report names, per module, each test it did
+  From version 4 the sealed QA run report names, per module, each test it did
   not judge and why. With `--evidence`, those tests must be exactly the ones
   the seal names not judged, each with the same module, tier and family, and
   why: not probed, with a cause of DevMatrix's test run (`not_supported`,

@@ -283,8 +283,8 @@ class ASealOfStatement8(unittest.TestCase):
              f"names a QA run report that is not a {vf.QA_RUN_REPORT_SEALED}"),
             ("an unknown source", lambda run: run.update(source_schema_id="qa-run-report/3"),
              "names a QA run report projected from an unknown version"),
-            ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/9"),
-             "names a QA run report of a newer format (qa-run-report/9) than this verifier reads: "
+            ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/10"),
+             "names a QA run report of a newer format (qa-run-report/10) than this verifier reads: "
              "update the verifier"),
         ):
             with self.subTest(case=case):
@@ -344,6 +344,57 @@ class TheSealedReport(unittest.TestCase):
         report = _sealed_report()
         report["source_schema_id"] = "qa-run-report/1"
         self._tampered(report, "the QA run report states source version")
+
+    def _counting(self) -> dict:
+        """A report with one advisory test that crashed, one that was not
+        reached, one check that crashed outside the plan, and its counts."""
+        report = _sealed_report()
+        red = report["reds"][0]
+        report["advisory_reds"] = _ordered([
+            dict(red, id="t" + "a" * 32, outcome="crashed"), dict(red, id="t" + "b" * 32, outcome="blocked"),
+        ])
+        report["outside_plan_reds"] = [dict(red, id="t" + "c" * 32, outcome="crashed")]
+        report["outcomes"] = {"failed": 1, "crashed": 1, "advisory": 1}
+        return report
+
+    def test_the_three_counts_of_the_lists(self) -> None:
+        report = self._counting()
+        result = self._run(_qa_build(report), _sealed_files(report))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_lists_and_counts_that_are_not_each_others(self) -> None:
+        """MUT-RED: each check removed in turn."""
+        together = "states its checks outside the plan or its three counts without the other"
+        reference = "checks outside the plan are not each a test reference with its category and outcome"
+        twice = "names one test in two of its lists"
+        exact = "counts are not exactly advisory, crashed, failed"
+        other = "counts are not the ones of the tests it lists"
+        for case, edit, text in (
+            ("no counts", lambda r: r.pop("outcomes"), together),
+            ("no list", lambda r: r.pop("outside_plan_reds"), together),
+            ("a list that is none", lambda r: r.update(outside_plan_reds=None), reference),
+            ("a check that carries its name", lambda r: r["outside_plan_reds"][0].update(name=_INTERNAL), reference),
+            ("scored and advisory", lambda r: r["advisory_reds"][0].update(id=r["reds"][0]["id"]), twice),
+            ("scored and outside", lambda r: r["outside_plan_reds"][0].update(id=r["reds"][0]["id"]), twice),
+            ("a check not reached", lambda r: r["outside_plan_reds"][0].update(outcome="blocked"),
+             "lists a check outside the plan that did not fail or crash"),
+            ("counts that are none", lambda r: r.update(outcomes=None), exact),
+            ("a count less", lambda r: r["outcomes"].pop("advisory"), exact),
+            ("a flag", lambda r: r["outcomes"].update(failed=True), exact),
+            ("another failed", lambda r: r["outcomes"].update(failed=2, crashed=0), other),
+            ("another advisory", lambda r: r["outcomes"].update(advisory=2), other),
+        ):
+            with self.subTest(case=case):
+                report = self._counting()
+                edit(report)
+                report["advisory_reds"] = _ordered(report["advisory_reds"])
+                out = self._tampered(report, text)
+                self.assertNotIn(_INTERNAL, out)
+
+    def test_one_test_scored_and_advisory_with_no_counts(self) -> None:
+        report = _sealed_report()
+        report["advisory_reds"] = [dict(report["reds"][0], outcome="crashed")]
+        self._tampered(report, "names one test in two of its lists")
 
 
 if __name__ == "__main__":

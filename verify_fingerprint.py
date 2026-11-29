@@ -1155,6 +1155,11 @@ NOT_RUN_TIER_8_FIELDS = frozenset({"module_id", "tier", "tier_category", "count"
 QA_RUN_REPORT_SEALED = "qa-run-report-sealed/1"
 #: The fields of one red of a sealed QA run report, exactly.
 SEALED_RED_FIELDS = frozenset({"module_id", "tier", "tier_category", "id", "category", "outcome"})
+#: The three counts of a QA run: a check that is run and shown but never
+#: scored is advisory, whether it failed or crashed; a test blocked or not
+#: reached is in none.
+OUTCOME_COUNTS = ("advisory", "crashed", "failed")
+COUNTED_OUTCOMES = ("crashed", "failed")
 #: What a seal-statement/7 grade rests on, and who measured the build then.
 MEASURER_OF_BASIS = {"compile": "devmatrix", "qa_run": "devmatrix", "client_run": "self_attested"}
 #: The QA run reports a seal-statement/7 names, and the one that predates
@@ -1163,8 +1168,16 @@ QA_RUN_REPORT_SCHEMAS = ("qa-run-report/1", "qa-run-report/2")
 QA_RUN_REPORT_WITHOUT_PROOFS = "qa-run-report/1"
 #: The QA run report versions a sealed projection (seal-statement/8) may be
 #: made from: a completed run's. From qa-run-report/4 each module names the
-#: tests it did not judge; a qa-run-report/5 is projected as its /4 reading.
-QA_RUN_SOURCE_SCHEMAS = ("qa-run-report/1", "qa-run-report/2", "qa-run-report/4", "qa-run-report/5")
+#: tests it did not judge; a report from qa-run-report/5 to qa-run-report/9 is
+#: projected as its /4 reading, with what each version adds that a seal binds.
+QA_RUN_SOURCE_SCHEMAS = (
+    "qa-run-report/1", "qa-run-report/2", "qa-run-report/4", "qa-run-report/5", "qa-run-report/6",
+    "qa-run-report/7", "qa-run-report/8", "qa-run-report/9",
+)
+#: The versions whose score is to two decimals: the statement binds its whole
+#: percent, floored, on the run, and the score itself, in hundredths, on the
+#: service.
+QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9",)
 _QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]*)")
 #: The fields of one test a sealed QA run report did not judge, exactly.
 SEALED_NOT_JUDGED_FIELDS = frozenset({"id", "tier", "tier_category", "why", "cause"})
@@ -3165,7 +3178,12 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
     if not (_whole(score) and score <= 100 and _whole(passed) and _whole(applicable)
             and 0 < applicable and passed <= applicable):
         return Failure("states QA run counts that do not hold", "qa_run_binding")
-    if sealed.get("qa_score_hundredths") != score * 100:
+    hundredths = sealed.get("qa_score_hundredths")
+    if run.get("source_schema_id") in QA_RUN_DECIMAL_SCHEMAS:
+        stated = _whole(hundredths) and hundredths <= 10000 and hundredths // 100 == score
+    else:
+        stated = hundredths == score * 100
+    if not stated:
         return Failure("states a score that is not its QA run's", "qa_run_binding")
     if len(sealed["failed_tests"]) != applicable - passed:
         return Failure("does not name every test its QA run failed", "qa_run_binding")
@@ -3580,6 +3598,15 @@ def _proofs_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
     return failures
 
 
+def _score_hundredths(score: object) -> int | None:
+    """A score in hundredths of a percent, or ``None`` when it is not a number
+    from 0 to 100 of at most two decimals."""
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
+        return None
+    hundredths = int(round(score * 100))
+    return hundredths if hundredths / 100 == score else None
+
+
 def _report_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
     """The failures of a service's QA run report against what the seal
     signed: its digest, its version, the run, attempt and build it names, a
@@ -3599,7 +3626,7 @@ def _report_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
         ("build", report.get("compilation_id"), sealed["compilation_id"]),
         ("outcome", report.get("outcome"), "completed"),
         ("grade", report.get("grade_letter"), run["letter"]),
-        ("score", report.get("score_percent"), run["score_percent"]),
+        ("score in hundredths", _score_hundredths(report.get("score_percent")), sealed.get("qa_score_hundredths")),
         ("tests passed", report.get("passed"), run["passed"]),
         ("tests applicable", report.get("applicable"), run["applicable"]),
         *((("source version", report.get("source_schema_id"), run["source_schema_id"]),)
@@ -3662,14 +3689,38 @@ def _report_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
     return failures
 
 
+def _sealed_outcomes_problem(report: dict) -> str | None:
+    """Why the three counts a sealed QA run report states are not those of its
+    lists (each already read as test references), or ``None``."""
+    if any(row["outcome"] not in COUNTED_OUTCOMES for row in report["outside_plan_reds"]):
+        return "the sealed QA run report lists a check outside the plan that did not fail or crash"
+    stated = report["outcomes"]
+    if not (isinstance(stated, dict) and set(stated) == set(OUTCOME_COUNTS)
+            and all(_whole(count) for count in stated.values())):
+        return "the sealed QA run report's counts are not exactly " + ", ".join(OUTCOME_COUNTS)
+    scored = [row["outcome"] for row in report["reds"] + report["outside_plan_reds"]]
+    listed = {outcome: scored.count(outcome) for outcome in COUNTED_OUTCOMES}
+    listed["advisory"] = sum(1 for row in report["advisory_reds"] if row["outcome"] in COUNTED_OUTCOMES)
+    if stated != listed:
+        return "the sealed QA run report's counts are not the ones of the tests it lists"
+    return None
+
+
 def _sealed_reds_problem(report: dict, failed: list) -> str | None:
     """Why the reds of a sealed QA run report are not the UTS tests the seal
     names failed, or ``None``: each red (and each advisory red) is exactly a
     module, a tier's tenant name, its family, an opaque id, a category and an
     outcome, in the order of their canonical bytes, no id twice; the ids of
     the reds are the ids the seal names failed, each with the same module,
-    tier and family. Nothing the report holds is repeated in the text."""
+    tier and family. A test is in one list only. A report that states the
+    checks outside its plan names them the same way, each failed or crashed,
+    and states with them the run's three counts, which are the lists'.
+    Nothing the report holds is repeated in the text."""
     lists = {"reds": report.get("reds"), "advisory reds": report.get("advisory_reds")}
+    if ("outside_plan_reds" in report) != ("outcomes" in report):
+        return "the sealed QA run report states its checks outside the plan or its three counts without the other"
+    if "outcomes" in report:
+        lists["checks outside the plan"] = report["outside_plan_reds"]
     for what, rows in lists.items():
         if not (isinstance(rows, list) and all(
             isinstance(row, dict) and set(row) == SEALED_RED_FIELDS
@@ -3681,6 +3732,13 @@ def _sealed_reds_problem(report: dict, failed: list) -> str | None:
         keys = [_test_ref_bytes(row) for row in rows]
         if keys != sorted(set(keys)) or len({row["id"] for row in rows}) != len(rows):
             return f"the sealed QA run report's {what} are not each once, in order"
+    ids = [row["id"] for rows in lists.values() for row in rows]
+    if len(set(ids)) != len(ids):
+        return "the sealed QA run report names one test in two of its lists"
+    if "outcomes" in report:
+        problem = _sealed_outcomes_problem(report)
+        if problem is not None:
+            return problem
     reds = {row["id"]: (row["module_id"], row["tier"], row["tier_category"]) for row in lists["reds"]}
     named = {ref["id"]: (ref["module_id"], ref["tier"], ref["tier_category"]) for ref in failed if ref["kind"] == "uts"}
     if set(reds) != set(named):

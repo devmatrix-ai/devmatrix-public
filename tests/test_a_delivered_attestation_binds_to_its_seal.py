@@ -516,7 +516,7 @@ class TheCommand(unittest.TestCase):
         ):
             self.assertIn(line, result.stdout)
 
-    def _a_real_published_3_is_taken_for_binding(self, path: Path) -> None:
+    def _a_real_published_attestation_is_taken_for_binding(self, path: Path) -> None:
         payload, lines, failures = vf._published_for_binding(path, vf.load_keys(vf.KEYS_FILE))
         self.assertEqual(failures, [])
         self.assertIsNotNone(payload)
@@ -524,12 +524,13 @@ class TheCommand(unittest.TestCase):
 
     def test_every_real_published_attestation_is_read_by_its_own_version(self) -> None:
         """Each file under attestations/ verifies; a /2 is refused for binding
-        with what to do and the seal still binds; a /3 is taken for binding.
+        with what to do and the seal still binds; a /3 or a /4 is taken for binding.
         A file of a version this test does not know fails it, so a new
         version published there cannot go unread."""
         by_version = {
             vf.ATTESTATION_SCHEMA_V2: self._a_real_published_2_is_refused_with_what_to_do_and_the_seal_still_binds,
-            vf.ATTESTATION_SCHEMA_V3: self._a_real_published_3_is_taken_for_binding,
+            vf.ATTESTATION_SCHEMA_V3: self._a_real_published_attestation_is_taken_for_binding,
+            vf.ATTESTATION_SCHEMA_V4: self._a_real_published_attestation_is_taken_for_binding,
         }
         real = sorted((ROOT / "attestations" / "attestation").glob("*.json"))
         self.assertTrue(real, "no published attestation in the repository to read")
