@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -292,6 +293,23 @@ class ASealOfStatement8(unittest.TestCase):
                 edit(build.statement["services"][0]["qa_run"])
                 self._refused(build, text)
 
+    def test_a_score_the_seal_states_that_is_not_its_qa_runs(self) -> None:
+        """MUT-RED: the whole number, the cap, the floor or the older versions'
+        whole percent not checked."""
+        for case, source, score, hundredths in (
+            ("a part of a hundredth", "qa-run-report/9", 91, 9150.0),
+            ("no score", "qa-run-report/9", 0, False),
+            ("above a hundred", "qa-run-report/9", 100, 10001),
+            ("another whole percent", "qa-run-report/9", 90, 9150),
+            ("two decimals before version 9", "qa-run-report/8", 91, 9150),
+        ):
+            with self.subTest(case=case):
+                build = _qa_build()
+                service = build.statement["services"][0]
+                service["qa_run"].update(source_schema_id=source, score_percent=score)
+                service["qa_score_hundredths"] = hundredths
+                self._refused(build, "states a score that is not its QA run's")
+
     def test_a_source_report_that_predates_proofs_states_no_count(self) -> None:
         build = _qa_build()
         build.statement["services"][0]["qa_run"]["source_schema_id"] = "qa-run-report/1"
@@ -344,6 +362,35 @@ class TheSealedReport(unittest.TestCase):
         report = _sealed_report()
         report["source_schema_id"] = "qa-run-report/1"
         self._tampered(report, "the QA run report states source version")
+
+    def _scored(self, reported: object, hundredths: int) -> subprocess.CompletedProcess[str]:
+        """A seal over a version 9 report that states ``reported`` as its score,
+        signed for ``hundredths``."""
+        report = _sealed_report()
+        report.update(source_schema_id="qa-run-report/9", score_percent=reported)
+        build = _qa_build(report)
+        service = build.statement["services"][0]
+        service["qa_run"].update(source_schema_id="qa-run-report/9", score_percent=hundredths // 100)
+        service["qa_score_hundredths"] = hundredths
+        return self._run(build, _sealed_files(report))
+
+    def test_a_score_of_two_decimals(self) -> None:
+        for reported, hundredths in ((91.57, 9157), (91.5, 9150), (91, 9100), (100, 10000), (0.29, 29)):
+            with self.subTest(reported=reported):
+                result = self._scored(reported, hundredths)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_reported_score_that_is_not_the_one_the_seal_signed(self) -> None:
+        """MUT-RED: the scores not compared, or a score taken that is not a
+        number from 0 to 100 of at most two decimals."""
+        for case, reported, hundredths in (
+            ("another", 91.58, 9157), ("three decimals", 91.571, 9157), ("a flag", True, 100),
+            ("a text", "91.57", 9157), ("none", None, 9157), ("out of range", 10 ** 400, 10000),
+        ):
+            with self.subTest(case=case):
+                result = self._scored(reported, hundredths)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("the QA run report states score in hundredths", result.stdout)
 
     def _counting(self) -> dict:
         """A report with one advisory test that crashed, one that was not
