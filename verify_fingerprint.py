@@ -233,7 +233,7 @@ def keys_of(document: object, path: str) -> list[dict]:
         if key["kid"] in kids:
             raise ValueError(f"{path}: key {i} lists public key {key['kid']} a second time")
         kids.add(key["kid"])
-        if key["status"] not in KEY_STATUSES:
+        if not isinstance(key["status"], str) or key["status"] not in KEY_STATUSES:
             raise ValueError(f"{path}: key {i} status {key['status']!r} is not one of {sorted(KEY_STATUSES)}")
         if key["status"] in VERIFYING_STATUSES:
             try:
@@ -2240,6 +2240,26 @@ def read_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -> tuple
     return statement, lines
 
 
+def _statement_shape_problem(statement: dict) -> str | None:
+    """Why the signed statement is not the shape a seal statement of any
+    version has, or ``None``. A signature says who wrote it, not what it
+    holds."""
+    if not isinstance(statement.get("platform"), dict):
+        return "the seal statement does not state its platform"
+    services = statement.get("services")
+    if not (isinstance(services, list) and services and all(isinstance(sealed, dict) for sealed in services)):
+        return "the seal statement does not list its services"
+    for sealed in services:
+        if not isinstance(sealed.get("name"), str):
+            return "the seal statement lists a service that does not state its name as text"
+        for field in ("verification", "basis"):
+            if sealed.get(field) is not None and not isinstance(sealed[field], str):
+                return f"the seal statement lists a service that does not state its {field} as text"
+        if statement["schema_id"] in SEAL_STATEMENTS_WITH_BASIS and "proven_not_applicable_count" not in sealed:
+            return "the seal statement lists a service that does not state its proofs"
+    return None
+
+
 def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -> tuple[dict, list[str], bytes]:
     """The seal statement of a seal verification bundle, once its signature
     verifies with a published seal-signing key of keys.json, and the lines
@@ -2286,6 +2306,9 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
     refusal = class_refusal(entry, key_id, accept, "seal")
     if refusal is not None:
         raise BindingRefused(f"seal: {refusal}", "key")
+    problem = _statement_shape_problem(statement)
+    if problem is not None:
+        raise BindingRefused(problem, "statement_version")
     lines = [
         f"[OK] seal: {statement['schema_id']}, key {key_id!r} ({entry.get('class')}), "
         f"sealed {statement.get('sealed_at')}"
