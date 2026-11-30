@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 import unittest.mock
 from collections.abc import Iterator
@@ -322,13 +323,28 @@ class AStatementOfNoShape(unittest.TestCase):
     def test_a_windows_junction_is_a_link(self) -> None:
         """MUT-RED: only a symbolic link counted."""
         class Junction:
-            st_mode, st_file_attributes = 0o040755, 0x410
+            st_mode, st_file_attributes, st_reparse_tag = 0o040755, 0x410, 0xA0000003
+
+        class Deduplicated:
+            st_mode, st_file_attributes, st_reparse_tag = 0o100644, 0x400, 0x80000013
 
         class Folder:
             st_mode, st_file_attributes = 0o040755, 0x10
 
         self.assertTrue(vf._is_link(Junction()))
+        self.assertFalse(vf._is_link(Deduplicated()))
         self.assertFalse(vf._is_link(Folder()))
+
+    def test_a_name_that_reads_as_many_modules_is_refused_at_once(self) -> None:
+        """MUT-RED: the pattern read over a name that holds a line end -> its
+        time grows with the square of the name (hours at the file's bound)."""
+        seal, evidence, downloads, statement = self._vector("v8_client_run_client")
+        statement["services"][0].update(
+            proven_not_applicable_tests=["a" + "::x" * 60_000 + "\n"], proven_not_applicable_count=1,
+            proof_rows_sha256="6" * 64, collected_node_ids_sha256={"a": "7" * 64})
+        started = time.process_time()
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), ["proofs"])
+        self.assertLess(time.process_time() - started, 3)
 
     def test_a_console_that_cannot_show_a_line_still_gets_one(self) -> None:
         """MUT-RED: printed as it is -> it stops before its verdict; split at

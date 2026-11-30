@@ -3392,7 +3392,7 @@ def _proofs_problem(sealed: dict) -> Failure | None:
     tests = sealed.get("proven_not_applicable_tests")
     rows_digest = sealed.get("proof_rows_sha256")
     collected = sealed.get("collected_node_ids_sha256")
-    if not (_names_in_order(tests) and all(_MODULE_TEST.fullmatch(name) for name in tests)):
+    if not (_names_in_order(tests) and all("\n" not in name and _MODULE_TEST.fullmatch(name) for name in tests)):
         return Failure("its tests proven not applicable are not each named <module>::<test> once, in order", "proofs")
     if collected is not None and not (isinstance(collected, dict) and all(
         isinstance(module, str) and module and (digest is None or (isinstance(digest, str) and _HEX64_ONLY.fullmatch(digest)))
@@ -3626,12 +3626,21 @@ def _evidence_folder_known(name: str) -> bool:
 
 
 _REPARSE_POINT = 0x400
+_NAME_SURROGATE = 0x20000000
 
 
 def _is_link(info: os.stat_result) -> bool:
     """Whether what was looked at (``lstat``) is a link: a symbolic one, or a
-    Windows reparse point (a junction is no symbolic link)."""
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+    Windows reparse point that stands for another name (a junction is no
+    symbolic link; a compressed or deduplicated file is no link)."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & _REPARSE_POINT
+        and getattr(info, "st_reparse_tag", _NAME_SURROGATE) & _NAME_SURROGATE)
+
+
+def _same_file(looked_at: os.stat_result, opened: os.stat_result) -> bool:
+    """Whether what was opened is what was looked at; not when neither says."""
+    return bool(looked_at.st_ino) and (opened.st_ino, opened.st_size) == (looked_at.st_ino, looked_at.st_size)
 
 
 def read_evidence(root: Path, services: int) -> dict[str, bytes]:
@@ -3677,7 +3686,7 @@ def read_evidence(root: Path, services: int) -> dict[str, bytes]:
                                  | getattr(os, "O_BINARY", 0))
             with os.fdopen(descriptor, "rb") as handle:
                 opened = os.fstat(handle.fileno())
-                if not stat.S_ISREG(opened.st_mode) or not info.st_ino or opened.st_ino != info.st_ino:
+                if not stat.S_ISREG(opened.st_mode) or not (hasattr(os, "O_NOFOLLOW") or _same_file(info, opened)):
                     raise EvidenceRefused(f"{_shown(name)} is not a regular file (a link is not followed)")
                 data = handle.read(cap + 1)
             if len(data) > cap:
