@@ -341,7 +341,7 @@ class ASealOfStatement7(unittest.TestCase):
         build = OneBuild()
         build.statement = _on_the_compile(build.document)
         other = copy.deepcopy(_on_the_client_run(build.document)["services"][0])
-        other["name"] = "zz-billing"
+        other.update(name="zz-billing", compilation_id="22222222-2222-4222-8222-222222222222")
         build.statement["services"].append(other)
         self._refused(build, "the signed statement is refused by its content: it mixes builds measured by "
                              "['devmatrix', 'self_attested'] in one seal")
@@ -351,17 +351,29 @@ class ASealOfStatement7(unittest.TestCase):
         _run_by_client(build.document)
         build.statement = _on_the_client_run(build.document)
         other = copy.deepcopy(build.statement["services"][0])
-        other["name"] = "zz-billing"
+        other.update(name="zz-billing", compilation_id="22222222-2222-4222-8222-222222222222")
         build.statement["services"].append(other)
         self._refused(build, "the signed statement is refused by its content: it is self-attested over 2 builds")
 
     def test_an_a_plus_beside_proofs_not_stated(self) -> None:
         """MUT-RED: the A+ check of /7 removed."""
         build = OneBuild()
-        build.statement = _on_the_compile(build.document)
-        build.statement["services"][0]["grade"] = "A+"
+        _run_by_client(build.document)
+        build.statement = _on_the_client_run(build.document)
+        service = build.statement["services"][0]
+        _proofs(service, None)
+        service["self_attested_grade"].update(letter="A+", listed_not_judged=0)
+        service.update(not_judged_tests=[], not_judged_count=0)
         self._refused(build, f"{_SERVICE}: the signed statement is refused by its content: it is graded A+ "
                              "beside tests proven not applicable it does not state")
+
+    def test_an_a_plus_of_a_compile_which_shows_no_proof(self) -> None:
+        """MUT-RED: the A+ check of /7 made of a compile too."""
+        build = OneBuild()
+        build.statement = _on_the_compile(build.document)
+        build.statement["services"][0]["grade"] = "A+"
+        result = self._run(build)
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_a_basis_its_measurer_does_not_measure(self) -> None:
         """MUT-RED: the basis-measurer check removed."""
@@ -461,7 +473,7 @@ class AHostileSealStatement(unittest.TestCase):
             (Path(tmp) / "seal" / "seal-statement.json").write_bytes(b"[" * 100_000)
             with self.assertRaises(vf.BindingRefused) as raised:
                 vf.read_seal(Path(tmp) / "seal", build.keys)
-        self.assertEqual(str(raised.exception), "the seal statement is not JSON")
+        self.assertEqual(str(raised.exception), "the seal statement is not a JSON object")
 
 
 class TheEvidence(unittest.TestCase):
@@ -863,7 +875,7 @@ class TheVerdictJson(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertEqual(json.loads(out.read_text(encoding="utf-8")),
-                             {"verdict": "FAILED", "reason_classes": ["unclassified"], "key_class": None})
+                             {"verdict": "FAILED", "reason_classes": ["key"], "key_class": None})
             self.assertEqual(sorted(path.name for path in Path(tmp).iterdir()),
                              ["refused-keys.json", "verdict.json"])
 
@@ -891,7 +903,7 @@ class TheVerdictJson(unittest.TestCase):
             build = OneBuild()
             build.statement = _on_the_compile(build.document)
             other = copy.deepcopy(_on_the_client_run(build.document)["services"][0])
-            other["name"] = "zz-billing"
+            other.update(name="zz-billing", compilation_id="22222222-2222-4222-8222-222222222222")
             build.statement["services"].append(other)
             return build, None
 
@@ -936,6 +948,7 @@ class TheVerdictJson(unittest.TestCase):
         def attestation_identity() -> tuple[OneBuild, object]:
             build = OneBuild()
             build.data = b"[" * 100_000
+            build.statement["services"][0]["fingerprint_attestation"]["document_sha256"] = "sha256:" + hashlib.sha256(build.data).hexdigest()
             build.published = None
             return build, None
 

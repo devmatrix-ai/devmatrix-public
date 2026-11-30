@@ -299,8 +299,6 @@ class ASealOfStatement8(unittest.TestCase):
         """MUT-RED: the whole number, the cap, the floor or the older versions'
         whole percent not checked."""
         for case, source, score, hundredths in (
-            ("below zero", "qa-run-report/9", 0, -1),
-            ("above a hundred", "qa-run-report/9", 100, 10001),
             ("another whole percent", "qa-run-report/9", 90, 9150),
             ("two decimals before version 9", "qa-run-report/8", 91, 9150),
         ):
@@ -316,6 +314,7 @@ class ASealOfStatement8(unittest.TestCase):
         for source, score, hundredths in (
             ("qa-run-report/9", 91, 9150.0), ("qa-run-report/8", 91, 9100.0),
             ("qa-run-report/9", 0, False), ("qa-run-report/8", 0, False), ("qa-run-report/8", 91, None),
+            ("qa-run-report/9", 0, -1), ("qa-run-report/9", 100, 10001),
         ):
             with self.subTest(source=source, hundredths=hundredths):
                 build = _qa_build()

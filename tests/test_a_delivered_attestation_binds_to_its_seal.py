@@ -141,8 +141,8 @@ def _statement(document: dict) -> dict:
             "grade": "A+",
             "merkle_root": _hex("4"),
             "build_fingerprint": _hex("5"),
-            "evidence": {"key_id": "compiler-test", "verify_key": _hex("6"), "content_hash": _hex("7"),
-                         "signature": "c2ln"},
+            "evidence": {"key_id": "compiler-test", "verify_key": _raw_b64(_EVIDENCE_KEY), "content_hash": _hex("7"),
+                         "signature": base64.b64encode(_EVIDENCE_KEY.sign(_hex("7").encode())).decode()},
             "fingerprint_attestation": {
                 "document_sha256": _digest(_bytes(document)),
                 "reproducible_sha256": document["reproducible_sha256"],
@@ -431,6 +431,7 @@ class TheCommand(unittest.TestCase):
         build = OneBuild()
         _run_by_client(build.document)
         build.statement = _statement(build.document)
+        build.statement["platform"].update(verification="self_attested", qa_score_hundredths=None)
         build.statement["services"][0].update(verification="self_attested", qa_score_hundredths=None, grade=None, self_attested_grade=_share_grade())
         build.published = dict(_published(build.document), run_by="client", seal_class="self_attested")
         result = self._run(build)
@@ -456,6 +457,7 @@ class TheCommand(unittest.TestCase):
                 build = OneBuild()
                 _run_by_client(build.document)
                 build.statement = _statement(build.document)
+                build.statement["platform"].update(verification="self_attested", qa_score_hundredths=None)
                 build.statement["services"][0].update(verification="self_attested", qa_score_hundredths=None, grade=None, self_attested_grade=grade)
                 build.published = None
                 result = self._run(build)
@@ -885,7 +887,7 @@ class WhoMeasuredAStatement4(unittest.TestCase):
              "is self-attested and names no client run", "statement_version"),
         ):
             with self.subTest(reason=reason, subject=sorted(subject)):
-                problem = vf._measurer_v4_problem(subject, is_service)
+                problem = vf._measurer_problem(subject, is_service, vf.SEAL_STATEMENT_WITH_SHARE)
                 self.assertIsNotNone(problem)
                 assert problem is not None
                 self.assertTrue(problem.text.startswith(reason), problem.text)
@@ -899,7 +901,7 @@ class WhoMeasuredAStatement4(unittest.TestCase):
             ({"verification": "self_attested", "qa_score_hundredths": None}, False),
         ):
             with self.subTest(subject=sorted(subject)):
-                self.assertIsNone(vf._measurer_v4_problem(subject, is_service))
+                self.assertIsNone(vf._measurer_problem(subject, is_service, vf.SEAL_STATEMENT_WITH_SHARE))
 
     def _run(self, build: OneBuild) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as tmp:

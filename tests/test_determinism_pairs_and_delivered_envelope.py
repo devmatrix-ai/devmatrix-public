@@ -215,6 +215,7 @@ class ADeliveredV3(unittest.TestCase):
     def test_a_v1_delivered_file_still_says_what_to_do(self) -> None:
         build = self._build()
         build.document["schema"] = "fingerprint-attestation/1"
+        build.statement["services"][0]["fingerprint_attestation"]["document_sha256"] = bind._digest(bind._bytes(build.document))
         result = self._result(build)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("predates the format a seal can bind", result.stdout)

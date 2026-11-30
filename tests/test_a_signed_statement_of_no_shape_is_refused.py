@@ -172,6 +172,48 @@ class AStatementOfNoShape(unittest.TestCase):
                     self._judged(seal, evidence, downloads, statement | {"key_id": key_id})
         self.assertGreater(refused, 50)
 
+    def test_a_document_two_readers_could_read_two_ways_is_not_read(self) -> None:
+        """MUT-RED: a key named twice, NaN, another encoding or a byte-order
+        mark read."""
+        for data in (b'{"a": 1, "a": 2}', b'{"a": NaN}', '{"a": 1}'.encode("utf-16"), b'\xef\xbb\xbf{"a": 1}'):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                vf.parsed_json(data)
+        self.assertEqual(vf.parsed_json(b'{"a": 1}'), {"a": 1})
+
+    def test_a_signature_or_key_written_otherwise_is_refused(self) -> None:
+        """MUT-RED: base64 read by dropping what is not base64; a key file of
+        an algorithm this verifier does not read stops it."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        evidence_of = statement["services"][0]["evidence"]
+        for changed in (evidence_of | {"signature": evidence_of["signature"] + "!"},
+                        evidence_of | {"verify_key": evidence_of["verify_key"] + "!"}):
+            self.assertEqual(self._judged(seal, evidence, downloads, statement | {
+                "services": [statement["services"][0] | {"evidence": changed}]}), ["signature"])
+        der = KEY.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        for body in (der.replace(bytes([0x2B, 0x65, 0x70]), bytes([0x2B, 0x65, 0x77])), b"\x00"):
+            (seal / "seal-public-key.pem").write_text(
+                "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(body).decode() + "\n-----END PUBLIC KEY-----\n")
+            self.assertEqual(self._judged(seal, evidence, downloads, statement), ["key"])
+
+    def test_a_line_prints_what_acts_on_a_terminal_as_its_escape(self) -> None:
+        """MUT-RED: printed as read."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        statement["services"][0]["evidence"]["key_id"] = "k\x1b[2J\u202e"
+        self._judged(seal, evidence, downloads, statement)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            vf.verify_binding(seal, downloads, None, self.trusted.keys, self.trusted.key_class, evidence, [])
+        self.assertIn("k\\x1b[2J\\u202e", said.getvalue())
+        self.assertNotIn("\x1b", said.getvalue())
+
+    def test_the_one_verdict_the_bundled_verifier_reaches_otherwise(self) -> None:
+        """2026-11-30. A seal-statement/2 states no measurer, so a download
+        cannot be bound to who measured it: refused here, VERIFIED by the
+        bundled verifier, which read it so when those seals were taken. It
+        ends when the seals DevMatrix holds are known to have none of that
+        version; until then nothing else may differ (``SWEEP.json``)."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        self.assertNotEqual(self._judged(seal, evidence, downloads, statement | {"schema_id": "seal-statement/2"}), [])
+
     def test_a_keys_file_nested_too_deep_is_refused(self) -> None:
         path = self.work / "keys.json"
         path.write_bytes(b"[" * 200_000)

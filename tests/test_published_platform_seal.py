@@ -373,6 +373,10 @@ class APublishedPlatformSealOfStatement7(unittest.TestCase):
         """MUT-RED: the A+ check of /4 removed."""
         record = _record_v4(("compile", None), ("qa_run", 0))
         record["services"][0]["grade"] = "A+"
+        # A compile shows no proof, so it states none.
+        vf.check_published_platform_seal(record, _keys())
+        record = _record_v4(("qa_run", None), ("compile", None))
+        record["services"][0]["grade"] = "A+"
         self._refused(record, "platform seal.services[0]: is graded A+ beside tests proven not applicable it does not state")
 
     def test_an_unknown_basis_or_a_record_published_as_3(self) -> None:

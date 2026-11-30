@@ -27,6 +27,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -124,11 +125,22 @@ def sha256_directory(dirpath: Path) -> str:
 
 
 def parsed_json(data: bytes) -> object:
-    """The JSON document ``data`` holds. ``ValueError`` when it is not JSON, is
-    nested too deep to read or holds a text that is not Unicode (half a
-    surrogate pair), so no file stops a run before its verdict."""
+    """The JSON document ``data`` holds. ``ValueError`` when it is not JSON in
+    UTF-8, names one key of an object twice (two readers would read two
+    documents), holds a number JSON has not (NaN), is nested too deep to read
+    or holds a text that is not Unicode (half a surrogate pair), so no file
+    stops a run before its verdict."""
+    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        held = dict(pairs)
+        if len(held) != len(pairs):
+            raise ValueError("a key is named twice in one object")
+        return held
+
+    def no_number(text: str) -> None:
+        raise ValueError(f"{text} is not a JSON number")
+
     try:
-        document = json.loads(data)
+        document = json.loads(data.decode("utf-8"), object_pairs_hook=once, parse_constant=no_number)
         json.dumps(document, ensure_ascii=False).encode("utf-8")
     except RecursionError:
         raise ValueError("nested too deep to read") from None
@@ -238,6 +250,8 @@ def keys_of(document: object, path: str) -> list[dict]:
         raise ValueError(f"{path}: key entries {malformed} are not {KEYS_SCHEMA_ID} keys")
     kids = set()
     for i, key in enumerate(keys):
+        if not isinstance(key["key_id"], str):
+            raise ValueError(f"{path}: key {i} key_id is not text")
         raw = _b64(key["public_key"], f"key {i} public_key")
         if key["kid"] != "sha256:" + hashlib.sha256(raw).hexdigest():
             raise ValueError(f"{path}: key {i} kid is not the SHA-256 of its public key")
@@ -327,6 +341,31 @@ def _instant(value: object, what: str) -> datetime:
     if instant.tzinfo is None:
         raise ValueError(f"{what} names no time zone")
     return instant
+
+
+#: What acts on the reader's terminal instead of being read: control, format
+#: and line-separator characters.
+_INERT_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def printable(text: object) -> str:
+    """``text`` with every control, format and line-separator character
+    replaced by its escape, so a line prints as exactly what it says: what is
+    printed was read from files anybody may have written."""
+    out = []
+    for char in str(text):
+        if unicodedata.category(char) in _INERT_CATEGORIES:
+            code = ord(char)
+            out.append(f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _say(text: str = "") -> None:
+    """Print ``text``, line by line, each as exactly what it says."""
+    for line in text.split("\n"):
+        print(printable(line))
 
 
 def _b64(value: object, what: str) -> bytes:
@@ -462,16 +501,16 @@ def check_signature(
     suffix = f"  ({label})" if label else ""
     if "signature" not in evidence and "fingerprint" not in evidence:
         if allow_unsigned:
-            print(f"[WARN] UNSIGNED: signature not verified (--allow-unsigned); hashes only{suffix}")
+            _say(f"[WARN] UNSIGNED: signature not verified (--allow-unsigned); hashes only{suffix}")
             return True
-        print(
+        _say(
             "[FAIL] signature: this file carries no signature; "
             f"--allow-unsigned checks the hashes of an unsigned build{suffix}"
         )
         return False
     passed, lines = verify_signature(evidence, keys, accept)
     for line in lines:
-        print(f"{line}{suffix}")
+        _say(f"{line}{suffix}")
     return passed
 
 
@@ -1419,7 +1458,7 @@ def _measurer_refusal(record: dict) -> str | None:
                 return f"{where}.basis: rests on {service['basis']}, which {measurer} does not measure"
             if service["basis"] == "compile" and service["proven_not_applicable"] is not None:
                 return f"{where}.proven_not_applicable: rests on the compile and states a count of proofs"
-            if letter == "A+" and service["proven_not_applicable"] is None:
+            if service["basis"] != "compile" and letter == "A+" and service["proven_not_applicable"] is None:
                 return f"{where}: is graded A+ beside tests proven not applicable it does not state"
     if record["schema"] == PUBLISHED_PLATFORM_SEAL_V4 and not by_devmatrix and len(record["services"]) != 1:
         return "platform seal.services: a self-attested seal is one build"
@@ -1511,10 +1550,10 @@ def check_attestation(label: str, evidence: dict, keys: list[dict], accept: str 
         try:
             lines = check_published_platform_seal(payload, keys, accept)
         except AttestationRefused as refusal:
-            print(f"[FAIL] {refusal}{suffix}")
+            _say(f"[FAIL] {refusal}{suffix}")
             return False
         for line in lines:
-            print(f"{line}{suffix}")
+            _say(f"{line}{suffix}")
         return True
     fingerprint = is_published_fingerprint(payload)
     if not fingerprint and not is_published_attestation(payload):
@@ -1522,10 +1561,10 @@ def check_attestation(label: str, evidence: dict, keys: list[dict], accept: str 
     try:
         lines = (check_published_fingerprint if fingerprint else check_published_attestation)(payload)
     except AttestationRefused as refusal:
-        print(f"[FAIL] {refusal}{suffix}")
+        _say(f"[FAIL] {refusal}{suffix}")
         return False
     for line in lines:
-        print(f"{line}{suffix}")
+        _say(f"{line}{suffix}")
     return True
 
 
@@ -1576,10 +1615,10 @@ def print_identity(evidence: dict) -> None:
     try:
         lines = identity_lines(evidence)
     except IdentityMissing as missing:
-        print(f"ERROR: {missing}")
+        _say(f"ERROR: {missing}")
         sys.exit(1)
     for line in lines:
-        print(line)
+        _say(line)
 
 
 def signed_payload(evidence: dict) -> dict:
@@ -2268,6 +2307,51 @@ def _not_text(where: str, document: object, fields: tuple[str, ...]) -> str | No
     return None
 
 
+_SEALED_ATTESTATION_FIELDS = frozenset({"document_sha256", "reproducible_sha256"})
+_SHA256_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _sealed_attestation_holds(sealed: object) -> bool:
+    """Whether a service states its attestation's two digests, or none."""
+    return sealed is None or (
+        isinstance(sealed, dict) and set(sealed) == _SEALED_ATTESTATION_FIELDS
+        and all(isinstance(digest, str) and _SHA256_DIGEST.fullmatch(digest) for digest in sealed.values())
+    )
+
+
+def _raw_key(text: str) -> bytes:
+    """The 32 bytes of a key written in hex or in base64, or ``ValueError``."""
+    for decode in (bytes.fromhex, lambda written: base64.b64decode(written, validate=True)):
+        try:
+            raw = decode(text)
+        except ValueError:
+            continue
+        if len(raw) == 32:
+            return raw
+    raise ValueError("not a 32-byte key")
+
+
+def evidence_signature_findings(statement: dict) -> tuple[list[str], list[Failure]]:
+    """The lines and failures of each sealed build's evidence signature: the
+    compiler's Ed25519 signature over its evidence content hash, with the key
+    the signed statement names."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    lines: list[str] = []
+    failures: list[Failure] = []
+    for sealed in statement["services"]:
+        evidence = sealed["evidence"]
+        try:
+            Ed25519PublicKey.from_public_bytes(_raw_key(evidence["verify_key"])).verify(
+                base64.b64decode(evidence["signature"], validate=True), evidence["content_hash"].encode("utf-8"))
+        except (InvalidSignature, ValueError):
+            failures.append(Failure(f"{sealed['name']}: its evidence signature does not verify", "signature"))
+        else:
+            lines.append(f"[OK] {sealed['name']}: evidence signature (key {evidence['key_id']})")
+    return lines, failures
+
+
 def _statement_shape_problem(statement: dict) -> str | None:
     """Why the signed statement is not the shape a seal statement of any
     version has, or ``None``. A signature says who wrote it, not what it
@@ -2276,6 +2360,8 @@ def _statement_shape_problem(statement: dict) -> str | None:
                or _not_text("the platform", statement.get("platform"), _PLATFORM_TEXTS))
     if problem is not None:
         return problem
+    if not isinstance(statement["platform"].get("verification"), (str, type(None))):
+        return "the platform in the seal statement does not state its verification as text"
     services = statement.get("services")
     if not (isinstance(services, list) and services and all(isinstance(sealed, dict) for sealed in services)):
         return "the seal statement does not list its services"
@@ -2286,6 +2372,8 @@ def _statement_shape_problem(statement: dict) -> str | None:
             return problem
         if "fingerprint_attestation" not in sealed:
             return "a service in the seal statement does not state its fingerprint attestation"
+        if not _sealed_attestation_holds(sealed["fingerprint_attestation"]):
+            return "a service's fingerprint attestation in the seal statement is not its two sha256 digests, nor null"
         for field in ("verification", "basis"):
             if sealed.get(field) is not None and not isinstance(sealed[field], str):
                 return f"the seal statement lists a service that does not state its {field} as text"
@@ -2293,6 +2381,10 @@ def _statement_shape_problem(statement: dict) -> str | None:
             "proven_not_applicable_count" in sealed and "proof_rows_sha256" in sealed
         ):
             return "the seal statement lists a service that does not state its proofs"
+    names = [sealed["name"] for sealed in services]
+    builds = [sealed["compilation_id"] for sealed in services if isinstance(sealed.get("compilation_id"), str)]
+    if len(set(names)) != len(names) or len(set(builds)) != len(builds):
+        return "the seal statement lists one service, or one build, twice"
     return None
 
 
@@ -2306,22 +2398,24 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
         raise BindingRefused(f"the seal bundle {bundle} lacks {missing}", "signature")
     statement_bytes = (bundle / "seal-statement.json").read_bytes()
     statement, parsed = _json_of(statement_bytes)
-    if not parsed:
-        raise BindingRefused("the seal statement is not JSON", "signature")
-    if not isinstance(statement, dict) or statement.get("schema_id") not in SEAL_STATEMENT_SCHEMAS:
-        raise BindingRefused("the seal statement is not one that states its builds' attestations", "unknown_version")
+    if not parsed or not isinstance(statement, dict):
+        raise BindingRefused("the seal statement is not a JSON object", "signature")
     try:
-        from cryptography.exceptions import InvalidSignature
+        signature = _b64((bundle / "seal-statement.sig.b64").read_text(encoding="ascii").strip(), "seal signature")
+    except ValueError as exc:
+        raise BindingRefused(f"seal: {exc}", "signature") from exc
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as exc:
         raise BindingRefused("the 'cryptography' package is required (pip install cryptography)", "signature") from exc
     try:
         pem_key = serialization.load_pem_public_key((bundle / "seal-public-key.pem").read_bytes())
-    except ValueError as exc:
-        raise BindingRefused(f"seal: seal-public-key.pem is not a public key: {exc}", "signature") from exc
+    except (ValueError, UnsupportedAlgorithm) as exc:
+        raise BindingRefused(f"seal: seal-public-key.pem is not a public key: {exc}", "key") from exc
     if not isinstance(pem_key, Ed25519PublicKey):
-        raise BindingRefused("seal-public-key.pem is not an Ed25519 key", "signature")
+        raise BindingRefused("seal-public-key.pem is not an Ed25519 key", "key")
     raw = pem_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     key_id = statement.get("key_id")
     try:
@@ -2332,16 +2426,15 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
     except ValueError as exc:
         raise BindingRefused(f"seal: {exc}", "key") from exc
     try:
-        signature = _b64((bundle / "seal-statement.sig.b64").read_text(encoding="ascii").strip(), "seal signature")
-    except ValueError as exc:
-        raise BindingRefused(f"seal: {exc}", "signature") from exc
-    try:
         pem_key.verify(signature, statement_bytes)
     except InvalidSignature as exc:
         raise BindingRefused(f"seal: the statement's signature is INVALID for key {key_id!r}", "signature") from exc
     refusal = class_refusal(entry, key_id, accept, "seal")
     if refusal is not None:
         raise BindingRefused(f"seal: {refusal}", "key")
+    version = statement.get("schema_id")
+    if not isinstance(version, str) or version not in SEAL_STATEMENT_SCHEMAS:
+        raise BindingRefused("the seal statement is not one that states its builds' attestations", "unknown_version")
     problem = _statement_shape_problem(statement)
     if problem is not None:
         raise BindingRefused(problem, "statement_version")
@@ -2663,21 +2756,20 @@ def bind_attestation(
         return [Failure(f"{service}: no such service in this seal", "attestation_identity")]
     sealed_attestation = sealed.get("fingerprint_attestation")
     if not isinstance(sealed_attestation, dict):
-        return [Failure(f"{service}: the seal states no fingerprint attestation for it", "attestation_identity")]
+        return [Failure(f"{service}: the seal states no fingerprint attestation for it", "attestation_digest")]
+    digest = _sha256_prefixed(path.read_bytes())
+    lines.append(f"      {service}: delivered attestation {digest}")
+    if sealed_attestation.get("document_sha256") != digest:
+        return [Failure(
+            f"{service}: the delivered attestation is not the sealed one ({sealed_attestation.get('document_sha256')})",
+            "attestation_digest",
+        )]
+    lines.append(f"[OK] {service}: the delivered attestation is the sealed one")
     try:
         data, document = _delivered(path)
     except BindingRefused as refused:
         return [refused.failure.under(f"{service}: ")]
     failures: list[Failure] = []
-    digest = _sha256_prefixed(data)
-    lines.append(f"      {service}: delivered attestation {digest}")
-    if sealed_attestation.get("document_sha256") != digest:
-        failures.append(Failure(
-            f"{service}: the delivered attestation is not the sealed one ({sealed_attestation.get('document_sha256')})",
-            "attestation_digest",
-        ))
-    else:
-        lines.append(f"[OK] {service}: the delivered attestation is the sealed one")
     if sealed_attestation.get("reproducible_sha256") != document["reproducible_sha256"]:
         failures.append(Failure(
             f"{service}: reproducible_sha256 differs: delivered {document['reproducible_sha256']}, "
@@ -2769,28 +2861,16 @@ def _floor_problem(sealed: dict, version: str) -> Failure | None:
         return Failure("its failed tests are not names", "statement_version")
     elif failed != sorted(set(failed)):
         return Failure("its failed tests are not each named once, in order", "statement_version")
-    measurer = sealed.get("verification")
-    if measurer == "devmatrix":
-        score = sealed.get("qa_score_hundredths")
-        if not isinstance(score, int) or isinstance(score, bool):
-            return Failure("is measured by DevMatrix and states no score", "basis_measurer")
-        if sealed.get("self_attested_grade") is not None:
-            return Failure("is measured by devmatrix and states a client grade", "basis_measurer")
-        letter = sealed.get("grade")
-    elif measurer == "self_attested":
-        grade = sealed.get("self_attested_grade")
-        if not isinstance(grade, dict):
-            return Failure("is self-attested and states no client grade", "statement_version")
-        if sealed.get("grade") is not None or sealed.get("qa_score_hundredths") is not None:
-            return Failure("is self-attested and states a DevMatrix grade or score", "basis_measurer")
-        letter = grade.get("letter")
-        passed, applicable = grade.get("passed"), grade.get("applicable")
+    if sealed["verification"] == "devmatrix":
+        letter = sealed["grade"]
+    else:
+        grade = sealed["self_attested_grade"]
+        letter = grade["letter"]
+        passed, applicable = grade["passed"], grade["applicable"]
         if not (_whole(passed) and _whole(applicable) and 0 < applicable and passed <= applicable):
             return Failure("is self-attested and its test counts do not hold", "statement_version")
         if len(failed) != applicable - passed:
             return Failure("is self-attested and its failed tests are not every test that did not pass", "statement_version")
-    else:
-        return Failure("does not state who measured the build", "statement_version")
     if letter not in SEALABLE_GRADES:
         return Failure(f"is graded {letter!r}, below the grade {SEAL_FLOOR} it was sealed at", "grade_floor")
     return None
@@ -2801,23 +2881,36 @@ def _floor_problem(sealed: dict, version: str) -> Failure | None:
 SEAL_STATEMENT_WITH_SHARE = "seal-statement/4"
 
 
-#: The fields of a seal-statement/4 client grade, exactly.
-SHARE_GRADE_FIELDS = frozenset({
-    "applicable", "letter", "listed_declared_skips", "listed_not_emitted", "passed", "run_ids",
-    "score_percent", "failed_tests", "required_percent",
+#: The fields of a client grade, exactly, by the version that states them.
+CLIENT_GRADE_FIELDS = frozenset({
+    "applicable", "letter", "listed_declared_skips", "listed_not_emitted", "passed", "run_ids", "score_percent",
 })
+SHARE_GRADE_FIELDS = CLIENT_GRADE_FIELDS | {"failed_tests", "required_percent"}
+JUDGED_GRADE_FIELDS = CLIENT_GRADE_FIELDS | {"listed_not_judged"}
+#: The statements that state who measured the platform and each build.
+SEAL_STATEMENTS_WITH_MEASURER = ("seal-statement/3", SEAL_STATEMENT_WITH_SHARE, *SEAL_STATEMENTS_WITH_FLOOR)
 
 
-def _measurer_v4_problem(subject: dict, is_service: bool) -> Failure | None:
-    """Why a seal-statement/4 subject (a service, or the platform) does not
-    state who measured it coherently, or ``None``: DevMatrix states its score
-    (and, for a service, its grade and no client grade); the client states no
-    DevMatrix score or grade, and a service its client grade, exactly its
-    fields and its runs, at its share (:func:`_share_problem`)."""
+def _client_grade_fields(version: str) -> frozenset[str]:
+    if version == SEAL_STATEMENT_WITH_SHARE:
+        return SHARE_GRADE_FIELDS
+    return JUDGED_GRADE_FIELDS if version in SEAL_STATEMENTS_WITH_NOT_JUDGED else CLIENT_GRADE_FIELDS
+
+
+def _hundredths(value: object) -> bool:
+    """Whether ``value`` is a score in hundredths of a percent."""
+    return _whole(value) and value <= 10000
+
+
+def _measurer_problem(subject: dict, is_service: bool, version: str) -> Failure | None:
+    """Why a subject (a service, or the platform) does not state who measured
+    it coherently, or ``None``: DevMatrix states its score (and, for a
+    service, its grade and no client grade); the client states no DevMatrix
+    score or grade, and a service its client grade, exactly its fields and
+    its runs (of a seal-statement/4 at its share, :func:`_share_problem`)."""
     verification = subject.get("verification")
     if verification == "devmatrix":
-        score = subject.get("qa_score_hundredths")
-        if not isinstance(score, int) or isinstance(score, bool):
+        if not _hundredths(subject.get("qa_score_hundredths")):
             return Failure("is measured by DevMatrix and states no score", "basis_measurer")
         if is_service and not isinstance(subject.get("grade"), str):
             return Failure("is measured by DevMatrix and states no grade", "basis_measurer")
@@ -2832,13 +2925,13 @@ def _measurer_v4_problem(subject: dict, is_service: bool) -> Failure | None:
         return None
     if subject.get("grade") is not None:
         return Failure("is self-attested and states a DevMatrix grade", "basis_measurer")
-    grade = subject.get("self_attested_grade")
-    if not isinstance(grade, dict) or set(grade) != SHARE_GRADE_FIELDS:
-        return Failure("is self-attested and its client grade is not exactly " + ", ".join(sorted(SHARE_GRADE_FIELDS)),
+    grade, fields = subject.get("self_attested_grade"), _client_grade_fields(version)
+    if not isinstance(grade, dict) or set(grade) != fields:
+        return Failure("is self-attested and its client grade is not exactly " + ", ".join(sorted(fields)),
                        "statement_version")
     if not (isinstance(grade["run_ids"], dict) and grade["run_ids"]):
         return Failure("is self-attested and names no client run", "statement_version")
-    return _share_problem(subject)
+    return _share_problem(subject) if version == SEAL_STATEMENT_WITH_SHARE else None
 
 
 def _share_problem(sealed: dict) -> Failure | None:
@@ -2865,51 +2958,26 @@ def _share_problem(sealed: dict) -> Failure | None:
     return None
 
 
-def _share_findings(statement: dict) -> tuple[list[str], list[Failure]]:
-    """The lines and failures of who measured the platform and every service
-    of a seal-statement/4, and of the share every self-attested service
-    states (:func:`_measurer_v4_problem`)."""
-    services = statement.get("services")
-    lines: list[str] = []
-    failures: list[Failure] = []
-    platform = statement.get("platform")
-    problem = _measurer_v4_problem(platform, False) if isinstance(platform, dict) else Failure(
-        "states no platform", "statement_version")
-    if problem is not None:
-        failures.append(problem.under("platform: "))
-    for index, sealed in enumerate(services if isinstance(services, list) else []):
-        name = sealed.get("name") if isinstance(sealed, dict) else None
-        label = name if isinstance(name, str) and name else f"services[{index}]"
-        if not isinstance(sealed, dict):
-            failures.append(Failure(f"{label}: is not a sealed service", "statement_version"))
-            continue
-        problem = _measurer_v4_problem(sealed, True)
-        if problem is not None:
-            failures.append(problem.under(f"{label}: "))
-            continue
-        if sealed["verification"] != "self_attested":
-            continue
-        grade = sealed["self_attested_grade"]
-        lines.append(
-            f"[OK] {label}: self-attested {grade['passed']}/{grade['applicable']} tests passed, at or above the "
-            f"{grade['required_percent']}% it was sealed at, {len(grade['failed_tests'])} failed test(s) named"
-        )
-    return lines, failures
+def _share_lines(sealed: dict) -> list[str]:
+    """What a seal-statement/4 service the client ran is told to state."""
+    if sealed["verification"] != "self_attested":
+        return []
+    grade = sealed["self_attested_grade"]
+    return [
+        f"[OK] {sealed['name']}: self-attested {grade['passed']}/{grade['applicable']} tests passed, at or above the "
+        f"{grade['required_percent']}% it was sealed at, {len(grade['failed_tests'])} failed test(s) named"
+    ]
 
 
 def seal_floor_findings(statement: dict) -> tuple[list[str], list[Failure]]:
-    """The lines and the failures of the grade floor of every service of a
-    seal-statement/5: each service is graded at the floor or above and names
-    every test that failed; both are printed. Earlier statements state no
-    floor, and nothing is read into them."""
-    version = statement.get("schema_id")
-    if version == SEAL_STATEMENT_WITH_SHARE:
-        return _share_findings(statement)
-    if version not in SEAL_STATEMENTS_WITH_FLOOR:
+    """The lines and the failures of what a statement states of its platform
+    and services: from /3 who measured each, coherently; of a /4 the share it
+    was sealed at; from /5 the grade floor and every test that failed, from
+    /6 the tests not judged, from /7 what each grade rests on. A
+    seal-statement/2 states none of it, and nothing is read into it."""
+    version = statement["schema_id"]
+    if version not in SEAL_STATEMENTS_WITH_MEASURER:
         return [], []
-    services = statement.get("services")
-    if not isinstance(services, list) or not services:
-        return [], [Failure("the seal lists no sealed service", "statement_version")]
     lines: list[str] = []
     failures: list[Failure] = []
     if version == SEAL_STATEMENT_WITH_TEST_IDS:
@@ -2918,19 +2986,17 @@ def seal_floor_findings(statement: dict) -> tuple[list[str], list[Failure]]:
             return [], [problem.under("the signed statement is refused by its content: it ")]
         lines.append(f"[OK] seal: test ids derived under key {statement['test_id_key']}; "
                      "they compare only with ids under the same key")
-    if version in SEAL_STATEMENTS_WITH_BASIS:
-        if not all(isinstance(sealed, dict) for sealed in services):
-            return [], [Failure("the signed statement lists a sealed service that is not one", "statement_version")]
-        mixture = _mixture_problem(statement)
-        if mixture is not None:
-            return [], [mixture.under("the signed statement is refused by its content: it ")]
-    for index, sealed in enumerate(services):
-        name = sealed.get("name") if isinstance(sealed, dict) else None
-        label = name if isinstance(name, str) and name else f"services[{index}]"
-        if not isinstance(sealed, dict):
-            failures.append(Failure(f"{label}: is not a sealed service", "statement_version"))
-            continue
-        problem = _floor_problem(sealed, version) or (
+    problem = _measurer_problem(statement["platform"], False, version)
+    if problem is not None:
+        failures.append(problem.under("platform: "))
+    mixture = _mixture_problem(statement)
+    if mixture is not None:
+        failures.append(mixture.under("the signed statement is refused by its content: it "))
+    for sealed in statement["services"]:
+        label = sealed["name"]
+        problem = _measurer_problem(sealed, True, version) or (
+            _floor_problem(sealed, version) if version in SEAL_STATEMENTS_WITH_FLOOR else None
+        ) or (
             _not_judged_problem(sealed, version) if version in SEAL_STATEMENTS_WITH_NOT_JUDGED else None
         ) or (
             _basis_problem(sealed, version) if version in SEAL_STATEMENTS_WITH_BASIS else None
@@ -2938,6 +3004,9 @@ def seal_floor_findings(statement: dict) -> tuple[list[str], list[Failure]]:
         if problem is not None:
             failures.append(problem.under(f"{label}: ") if version not in SEAL_STATEMENTS_WITH_BASIS
                             else problem.under(f"{label}: the signed statement is refused by its content: it "))
+            continue
+        if version not in SEAL_STATEMENTS_WITH_FLOOR:
+            lines += _share_lines(sealed) if version == SEAL_STATEMENT_WITH_SHARE else []
             continue
         failed = sealed["failed_tests"]
         if sealed["verification"] == "devmatrix":
@@ -3122,8 +3191,6 @@ def _not_judged_problem(sealed: dict, version: str) -> Failure | None:
         if tiers:
             return Failure("is self-attested and declares tiers not run", "not_judged")
         grade = sealed["self_attested_grade"]
-        if "listed_not_judged" not in grade:
-            return Failure("is self-attested and its grade does not state its count of tests not judged", "not_judged")
         count = grade["listed_not_judged"]
         if count is None:
             if names:
@@ -3233,7 +3300,7 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
         return Failure(f"names a QA run report of an unknown version {run['report_schema_id']!r}", "qa_run_binding")
     if not (isinstance(run["report_sha256"], str) and _HEX64_ONLY.fullmatch(run["report_sha256"])):
         return Failure("states no digest of its QA run report", "qa_run_binding")
-    if not (isinstance(run["finished_at"], str) and run["finished_at"]):
+    if not (isinstance(run["finished_at"], str) and _SEALED_AT.fullmatch(run["finished_at"])):
         return Failure("states no time its QA run finished", "qa_run_binding")
     if run["letter"] != sealed.get("grade"):
         return Failure("states a grade that is not its QA run's", "qa_run_binding")
@@ -3243,7 +3310,7 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
         return Failure("states QA run counts that do not hold", "qa_run_binding")
     hundredths = sealed.get("qa_score_hundredths")
     if run.get("source_schema_id") in QA_RUN_DECIMAL_SCHEMAS:
-        stated = hundredths <= 10000 and hundredths // 100 == score
+        stated = hundredths // 100 == score
     else:
         stated = hundredths == score * 100
     if not stated:
@@ -3268,8 +3335,13 @@ def _proofs_problem(sealed: dict) -> Failure | None:
     tests = sealed.get("proven_not_applicable_tests")
     rows_digest = sealed.get("proof_rows_sha256")
     collected = sealed.get("collected_node_ids_sha256")
-    if not isinstance(tests, list):
-        return Failure("its tests proven not applicable are not a list", "proofs")
+    if not (_names_in_order(tests) and all(_MODULE_TEST.fullmatch(name) for name in tests)):
+        return Failure("its tests proven not applicable are not each named <module>::<test> once, in order", "proofs")
+    if collected is not None and not (isinstance(collected, dict) and all(
+        isinstance(module, str) and module and (digest is None or (isinstance(digest, str) and _HEX64_ONLY.fullmatch(digest)))
+        for module, digest in collected.items()
+    )):
+        return Failure("its digests of the tests each module collected are not module digests", "proofs")
     if count is None:
         if basis == "qa_run" and not _report_predates_proofs(sealed):
             return Failure("rests on a QA run report that states proofs and states no count of them", "proofs")
@@ -3284,8 +3356,6 @@ def _proofs_problem(sealed: dict) -> Failure | None:
         return Failure("rests on a QA run report that predates proofs and states a count of them", "proofs")
     if not _whole(count):
         return Failure("its count of tests proven not applicable is not a whole number", "proofs")
-    if not (_names_in_order(tests) and all(_MODULE_TEST.fullmatch(name) for name in tests)):
-        return Failure("its tests proven not applicable are not each named <module>::<test> once, in order", "proofs")
     if count != len(tests):
         return Failure(f"counts {count} tests proven not applicable but names {len(tests)}", "proofs")
     if set(tests) & (_suite_names(sealed["failed_tests"]) | _suite_names(sealed["not_judged_tests"])):
@@ -3328,23 +3398,29 @@ def _basis_problem(sealed: dict, version: str) -> Failure | None:
     problem = _proofs_problem(sealed)
     if problem is not None:
         return problem
+    # A compile shows no proof, so it states none (null): not a count left out.
     letter = sealed["grade"] if sealed["verification"] == "devmatrix" else sealed["self_attested_grade"]["letter"]
-    if letter == "A+" and sealed["proven_not_applicable_count"] is None:
+    if basis != "compile" and letter == "A+" and sealed["proven_not_applicable_count"] is None:
         return Failure("is graded A+ beside tests proven not applicable it does not state", "not_judged")
     return None
 
 
 def _mixture_problem(statement: dict) -> Failure | None:
-    """Why a seal-statement/7 is not one measurer's seal, or ``None``: every
-    service measured by DevMatrix (on the compile or a QA run), or exactly one
-    build its client ran; the platform states the same measurer."""
+    """Why a statement is not one measurer's seal, or ``None``: the platform
+    and every service state one; from seal-statement/7 a seal of the client's
+    own run is one build. A measurer that is none is said where it is
+    stated."""
     services = statement["services"]
-    measurers = sorted({service.get("verification") for service in services}, key=str)
-    if len(measurers) != 1:
-        return Failure(f"mixes builds measured by {measurers} in one seal", "mixture")
-    platform = statement.get("platform")
-    if not isinstance(platform, dict) or platform.get("verification") != measurers[0]:
+    stated = [subject.get("verification") for subject in (statement["platform"], *services)]
+    if not set(stated) <= set(RUN_BY_OF_MEASURER):
+        return None
+    if len(set(stated[1:])) != 1:
+        return Failure(f"mixes builds measured by {sorted(set(stated[1:]))} in one seal", "mixture")
+    if stated[0] != stated[1]:
         return Failure("states another measurer for the platform than for its builds", "mixture")
+    measurers = stated[1:]
+    if statement["schema_id"] not in SEAL_STATEMENTS_WITH_BASIS:
+        return None
     if measurers[0] == "self_attested" and len(services) != 1:
         return Failure(f"is self-attested over {len(services)} builds; a self-attested seal is one build", "mixture")
     return None
@@ -3569,13 +3645,13 @@ def _manifest_failures(held: dict[str, bytes], statement: dict, statement_bytes:
     names every held file once with its digest and size, and names as absent
     only files it does not hold; the statement it holds is the one verified."""
     if EVIDENCE_MANIFEST not in held:
-        return [Failure(f"evidence: the bundle has no {EVIDENCE_MANIFEST}", "evidence_tampered")], {}
+        return [Failure(f"evidence: the bundle has no {EVIDENCE_MANIFEST}", "evidence_refused")], {}
     manifest, parsed = _json_of(held[EVIDENCE_MANIFEST])
     if not parsed:
-        return [Failure(f"evidence: {EVIDENCE_MANIFEST} is not JSON", "evidence_tampered")], {}
+        return [Failure(f"evidence: {EVIDENCE_MANIFEST} is not JSON", "evidence_refused")], {}
     if not (isinstance(manifest, dict) and set(manifest) == {"schema", "seal_hash", "files", "absent"}
             and manifest["schema"] == EVIDENCE_SCHEMA):
-        return [Failure(f"evidence: {EVIDENCE_MANIFEST} is not a {EVIDENCE_SCHEMA} manifest", "evidence_tampered")], {}
+        return [Failure(f"evidence: {EVIDENCE_MANIFEST} is not a {EVIDENCE_SCHEMA} manifest", "evidence_refused")], {}
     failures: list[Failure] = []
     if manifest["seal_hash"] != statement.get("seal_hash"):
         failures.append(Failure("evidence: the bundle is of another seal than the statement verified", "evidence_tampered"))
@@ -3587,15 +3663,16 @@ def _manifest_failures(held: dict[str, bytes], statement: dict, statement_bytes:
                                    "evidence_refused")], {}
     if not (isinstance(files, list) and all(
         isinstance(e, dict) and set(e) == {"path", "sha256", "size_bytes"} and isinstance(e["path"], str)
+        and isinstance(e["sha256"], str) and type(e["size_bytes"]) is int
         for e in files
     )):
-        return failures + [Failure("evidence: the manifest's files are not each a path, a digest and a size", "evidence_tampered")], {}
+        return failures + [Failure("evidence: the manifest's files are not each a path, a digest and a size", "evidence_refused")], {}
     if not (isinstance(absent, list) and all(
         isinstance(e, dict) and set(e) == {"path", "state", "reason"} and isinstance(e["path"], str)
         and isinstance(e["state"], str) and (e["reason"] is None or isinstance(e["reason"], str))
         for e in absent
     )):
-        return failures + [Failure("evidence: the manifest's absent files are not each a path, a state and a reason", "evidence_tampered")], {}
+        return failures + [Failure("evidence: the manifest's absent files are not each a path, a state and a reason", "evidence_refused")], {}
     listed = {entry["path"]: entry for entry in files}
     unlisted = sorted(set(held) - EVIDENCE_UNLISTED_FILES - set(listed))
     if unlisted:
@@ -3886,8 +3963,7 @@ def _report_proof_failures(label: str, sealed: dict, modules: object) -> list[Fa
         return [Failure(f"{label}: the QA run report does not state its modules' collected tests and proofs", "evidence_tampered")]
     for module in modules:
         ids = module["collected_test_ids"]
-        if ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)
-                                    and ids == sorted(set(ids))):
+        if ids is not None and not _names_in_order(ids):
             return [Failure(f"{label}: the QA run report's collected tests for {module['module_id']} are not "
                             "strictly ordered test ids", "evidence_tampered")]
         if module["collected_test_ids_sha256"] != (None if ids is None else collected_test_ids_sha256(ids)):
@@ -3923,6 +3999,8 @@ def evidence_findings(
     except (EvidenceRefused, OSError) as refused:
         return [], [Failure(f"evidence: {refused}", "evidence_refused")]
     failures, gone = _manifest_failures(held, statement, statement_bytes)
+    if any(failure.reason_class == "evidence_refused" for failure in failures):
+        return [], failures
     lines = [f"[OK] evidence: {len(held)} file(s) read from {_shown(str(root))}, none through a link, each within its bound"]
     if not failures:
         lines.append("[OK] evidence: the manifest names exactly the files held, each by its digest and size")
@@ -3999,11 +4077,12 @@ def verify_binding(
     if refused:
         if failed is not None:
             failed += refused
-        print(f"[FAIL] {refused[0].text}")
+        _say(f"[FAIL] {refused[0].text}")
         return False
     lines += seal_lines
     floor_lines, failures = seal_floor_findings(statement)
-    lines += floor_lines
+    signed_lines, signed_failures = evidence_signature_findings(statement)
+    lines += signed_lines + floor_lines
     if evidence is None:
         lines += unchecked_evidence_lines(statement)
     elif not failures:
@@ -4012,6 +4091,7 @@ def verify_binding(
         failures += evidence_failures
     else:
         lines.append("[NOT CHECKED] evidence: not read, the signed statement is refused")
+    failures += signed_failures
     published = None
     if published_path is not None:
         published, published_lines, published_failures = _published_for_binding(published_path, keys, accept)
@@ -4028,9 +4108,9 @@ def verify_binding(
         except (OSError, ValueError, RecursionError) as exc:
             failures.append(Failure(f"{service}: cannot read {path}: {exc}", "attestation_identity"))
     for line in lines:
-        print(line)
+        _say(line)
     for failure in failures:
-        print(f"[FAIL] {failure.text}")
+        _say(f"[FAIL] {failure.text}")
     if failed is not None:
         failed += failures
     return not failures
@@ -4058,6 +4138,8 @@ def verdict_document(passed: bool, failed: list[Failure], key_class: str) -> dic
 #: is reached: a run that stops before it (keys refused, usage refused, an
 #: error) never leaves an earlier verdict at the path.
 ABORTED_VERDICT = {"verdict": "FAILED", "reason_classes": [UNCLASSIFIED], "key_class": None}
+#: What it holds of a run whose keys file is missing or refused.
+KEYS_REFUSED_VERDICT = {"verdict": "FAILED", "reason_classes": ["key"], "key_class": None}
 
 
 def write_verdict_json(path: Path, document: dict) -> None:
@@ -4075,18 +4157,21 @@ def _attestation_argument(value: str) -> tuple[str, Path]:
     return service, Path(path)
 
 
-def load_trusted_keys(path: Path) -> TrustedKeys:
+def load_trusted_keys(path: Path, verdict_json: Path | None = None) -> TrustedKeys:
     """The keys of the keys file at ``path`` and where they were read from;
-    exits 1 naming why when the file is missing or refused."""
+    exits 1 naming why when the file is missing or refused, the verdict
+    written to ``verdict_json`` when given."""
     source = path.resolve()
+    if verdict_json is not None:
+        write_verdict_json(verdict_json, KEYS_REFUSED_VERDICT)
     if not source.is_file():
-        print(f"ERROR: Keys file not found: {source}")
+        _say(f"ERROR: Keys file not found: {source}")
         sys.exit(1)
     try:
         return trusted_keys_of(read_json(source), str(source))
     except (OSError, ValueError) as exc:
-        print(f"[FAIL] keys file refused: {exc}")
-        print("VERIFICATION FAILED")
+        _say(f"[FAIL] keys file refused: {exc}")
+        _say("VERIFICATION FAILED")
         sys.exit(1)
 
 
@@ -4104,10 +4189,10 @@ def compared_envelope(
     suffix = f"  ({label})" if label else ""
     verified, message = check_delivered_attestation(evidence, keys, accept)
     if "signature" not in evidence and not allow_unsigned:
-        print(f"[FAIL] delivered attestation: {message}; --allow-unsigned compares an unsigned attestation{suffix}")
+        _say(f"[FAIL] delivered attestation: {message}; --allow-unsigned compares an unsigned attestation{suffix}")
         return False
     notes.append(message if verified else f"NOT verified: {message}")
-    print(f"{'[OK]' if verified else '[NOTE]'} delivered attestation: {notes[-1]}{suffix}")
+    _say(f"{'[OK]' if verified else '[NOTE]'} delivered attestation: {notes[-1]}{suffix}")
     return True
 
 
@@ -4146,21 +4231,21 @@ def exit_with_verdict(
     only when every check passed against production keys; NOT_PRODUCTION_EXIT,
     with the label the keys file gives, when it passed against keys of any
     other class; 1 when a check failed."""
-    print()
-    print("=" * 60)
+    _say()
+    _say("=" * 60)
     if not passed:
-        print("VERIFICATION FAILED")
-        print(failed)
-        print(keys_line(trusted))
+        _say("VERIFICATION FAILED")
+        _say(failed)
+        _say(keys_line(trusted))
         sys.exit(1)
     if trusted.key_class != PRODUCTION:
-        print(f"{trusted.label} — not a production attestation")
-        print(f"Every check above held against {trusted.key_class!r} keys, which are NOT production keys.")
-        print(keys_line(trusted))
+        _say(f"{trusted.label} — not a production attestation")
+        _say(f"Every check above held against {trusted.key_class!r} keys, which are NOT production keys.")
+        _say(keys_line(trusted))
         sys.exit(NOT_PRODUCTION_EXIT)
-    print(banner)
-    print(held)
-    print(keys_line(trusted))
+    _say(banner)
+    _say(held)
+    _say(keys_line(trusted))
     sys.exit(0)
 
 
@@ -4257,11 +4342,13 @@ Examples:
         if args.seal is None or not args.attestation or args.fingerprint is not None:
             parser.error("--seal takes one or more --attestation SERVICE=FILE (and optionally --published, --evidence "
                          "and --verdict-json), without --fingerprint")
-        trusted = load_trusted_keys(args.keys)
-        print("=" * 60)
-        print("DevMatrix Seal and Attestation Verification")
-        print("=" * 60)
-        print(keys_line(trusted))
+        trusted = load_trusted_keys(args.keys, args.verdict_json)
+        if args.verdict_json is not None:
+            write_verdict_json(args.verdict_json, ABORTED_VERDICT)
+        _say("=" * 60)
+        _say("DevMatrix Seal and Attestation Verification")
+        _say("=" * 60)
+        _say(keys_line(trusted))
         failed: list[Failure] = []
         passed = verify_binding(
             args.seal, args.attestation, args.published, trusted.keys, trusted.key_class, args.evidence, failed,
@@ -4274,7 +4361,7 @@ Examples:
 
     # Load primary fingerprint
     if not args.fingerprint.exists():
-        print(f"ERROR: Fingerprint file not found: {args.fingerprint}")
+        _say(f"ERROR: Fingerprint file not found: {args.fingerprint}")
         sys.exit(1)
 
     evidence = read_json(args.fingerprint)
@@ -4282,13 +4369,13 @@ Examples:
     trusted = load_trusted_keys(args.keys)
     keys, accept = trusted.keys, trusted.key_class
 
-    print("=" * 60)
-    print("DevMatrix Build Fingerprint Verification")
-    print("=" * 60)
-    print(keys_line(trusted))
-    print(f"\nFingerprint: {args.fingerprint}")
+    _say("=" * 60)
+    _say("DevMatrix Build Fingerprint Verification")
+    _say("=" * 60)
+    _say(keys_line(trusted))
+    _say(f"\nFingerprint: {args.fingerprint}")
     print_identity(evidence)
-    print()
+    _say()
 
     #: A delivered attestation compared with another: the comparison decides,
     #: and the envelope of each is stated apart.
@@ -4298,7 +4385,7 @@ Examples:
             all_passed = compared_envelope("", evidence, keys, accept, args.allow_unsigned, envelope_notes)
         else:
             verified, message = check_delivered_attestation(evidence, keys, accept)
-            print(f"{'[OK]' if verified else '[FAIL]'} delivered attestation: {message}")
+            _say(f"{'[OK]' if verified else '[FAIL]'} delivered attestation: {message}")
             all_passed = verified
     else:
         all_passed = check_signature(
@@ -4310,11 +4397,11 @@ Examples:
     # Mode 1: Compare two fingerprints
     if args.compare:
         if not args.compare.exists():
-            print(f"ERROR: Comparison fingerprint not found: {args.compare}")
+            _say(f"ERROR: Comparison fingerprint not found: {args.compare}")
             sys.exit(1)
 
         evidence2 = read_json(args.compare)
-        print(f"Comparing with: {args.compare}")
+        _say(f"Comparing with: {args.compare}")
         print_identity(evidence2)
         if is_delivered_attestation(signed_payload(evidence2)):
             if not compared_envelope(
@@ -4328,28 +4415,28 @@ Examples:
                 all_passed = False
             if not check_attestation(str(args.compare), evidence2, keys, accept):
                 all_passed = False
-        print()
+        _say()
 
         try:
             comparison = compare_fingerprints(signed_payload(evidence), signed_payload(evidence2))
         except ComparisonRefused as refused:
-            print(f"[FAIL] comparison: {refused}")
+            _say(f"[FAIL] comparison: {refused}")
             all_passed = False
         else:
-            print(
+            _say(
                 f"Compared by the {comparison.schema} table: {comparison.compared} values, "
                 f"identical: {comparison.identical}"
             )
             for path, reason in sorted(comparison.excluded.items()):
-                print(f"[--] {path}: not compared ({reason})")
+                _say(f"[--] {path}: not compared ({reason})")
             if comparison.compared == 0:
-                print("[FAIL] comparison: no value compared, so none was shown identical")
+                _say("[FAIL] comparison: no value compared, so none was shown identical")
             for difference in comparison.differences:
-                print(f"[FAIL] {difference}")
+                _say(f"[FAIL] {difference}")
             for line in determinism_lines(comparison):
-                print(line)
+                _say(line)
             if comparison.passed:
-                print(f"[OK] every compared value is identical ({comparison.compared})")
+                _say(f"[OK] every compared value is identical ({comparison.compared})")
             else:
                 all_passed = False
 
@@ -4357,30 +4444,30 @@ Examples:
     else:
         if args.spec:
             if not args.spec.exists():
-                print(f"ERROR: Spec file not found: {args.spec}")
+                _say(f"ERROR: Spec file not found: {args.spec}")
                 sys.exit(1)
 
             passed, message = verify_spec_hash(fingerprint, args.spec)
             status = "[OK]" if passed else "[FAIL]"
-            print(f"{status} {message}")
+            _say(f"{status} {message}")
             if not passed:
                 all_passed = False
 
         if args.output:
             if not args.output.exists():
-                print(f"ERROR: Output directory not found: {args.output}")
+                _say(f"ERROR: Output directory not found: {args.output}")
                 sys.exit(1)
 
             passed, message = verify_code_bundle_hash(fingerprint, args.output)
             status = "[OK]" if passed else "[FAIL]"
-            print(f"{status} {message}")
+            _say(f"{status} {message}")
             if not passed:
                 all_passed = False
 
         if not args.spec and not args.output:
-            print("No verification targets specified.")
-            print("Use --spec and/or --output to verify hashes.")
-            print("Use --compare to compare two fingerprints.")
+            _say("No verification targets specified.")
+            _say("Use --spec and/or --output to verify hashes.")
+            _say("Use --compare to compare two fingerprints.")
 
     held, banner = "Every check above passed.", "VERIFICATION PASSED"
     if envelope_notes:
