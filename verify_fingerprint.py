@@ -3571,6 +3571,9 @@ EVIDENCE_TOP_FILES = frozenset({
     EVIDENCE_MANIFEST, "seal-payload.json", "seal-statement.json", "seal-statement.sig.b64",
     "seal-public-key.pem", "verify.py", "VERIFY.md",
 })
+#: What a reader put beside them, as the bundle's instructions once said to:
+#: not part of the bundle, so never read, nor counted in what it holds.
+EVIDENCE_READERS_FILES = frozenset({"devmatrix-keys.json", "seal-statement.sig"})
 _UUID_TEXT = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _COMPONENT_TEXT = r"(?!\.+/)[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 _CLIENT_RUN_FILE = re.compile(
@@ -3677,6 +3680,8 @@ def read_evidence(root: Path, services: int) -> dict[str, bytes]:
             info = os.lstat(path)
             if _is_link(info) or not stat.S_ISREG(info.st_mode):
                 raise EvidenceRefused(f"{_shown(name)} is not a regular file (a link is not followed)")
+            if name in EVIDENCE_READERS_FILES:
+                continue
             cap = _evidence_name_cap(name)
             if cap is None:
                 raise EvidenceRefused(f"{_shown(name)} is not a file an evidence bundle holds")

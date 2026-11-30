@@ -1157,6 +1157,32 @@
         "signature"
       ],
       "seal": "v8_no_signature_and_manifest_of_no_version/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_evidence_holds_its_readers_files/downloads/app.json"
+      },
+      "evidence": "v8_evidence_holds_its_readers_files/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_evidence_holds_its_readers_files",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_evidence_holds_its_readers_files/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_manifest_lists_its_readers_file/downloads/app.json"
+      },
+      "evidence": "v8_manifest_lists_its_readers_file/evidence",
+      "expect": "FAILED",
+      "id": "v8_manifest_lists_its_readers_file",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v8_manifest_lists_its_readers_file/seal"
     }
   ]
 }

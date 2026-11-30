@@ -32,7 +32,9 @@
   (edits of eight seals, one at a time and two together, with what each is
   judged). Evidence is now read on Windows too, where a link or a junction is
   refused as elsewhere, and a manifest of no known shape is refused for that
-  alone. One difference
+  alone. Two files a bundle's instructions once told its reader to put in
+  the folder, `devmatrix-keys.json` and `seal-statement.sig`, are not part of
+  the bundle: they are not read, and no longer make it fail. One difference
   stays: a `seal-statement/2` with an attestation fails here («re-seal») and
   verifies there.
 - **A seal over a QA run report up to version 9 verifies.** A

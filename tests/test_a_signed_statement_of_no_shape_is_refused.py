@@ -314,6 +314,23 @@ class AStatementOfNoShape(unittest.TestCase):
         with unittest.mock.patch.object(os, "open", swapped):
             self.assertEqual(self._judged_read_only(seal, evidence, downloads), ["evidence_refused"])
 
+    def test_a_readers_file_is_one_only_at_the_top_and_never_a_link(self) -> None:
+        """MUT-RED: skipped by its last part, or before it is seen to be a link."""
+        seal, evidence, downloads, statement = self._vector("v7_qa_run_deferred")
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), [])
+        for name in ("devmatrix-keys.json", "seal-statement.sig"):
+            with self.subTest(name=name):
+                (evidence / name).write_bytes(b"x" * 2_000_000)
+                self.assertEqual(self._judged_read_only(seal, evidence, downloads), [])
+                (evidence / name).unlink()
+                (evidence / name).symlink_to(evidence / "seal-statement.json")
+                self.assertEqual(self._judged_read_only(seal, evidence, downloads), ["evidence_refused"])
+                (evidence / name).unlink()
+                nested = next(evidence.glob("qa-runs/*")) / name
+                nested.write_bytes(b"x")
+                self.assertEqual(self._judged_read_only(seal, evidence, downloads), ["evidence_refused"])
+                nested.unlink()
+
     def _judged_read_only(self, seal: Path, evidence: Path, downloads: list) -> list[str]:
         failed: list = []
         with contextlib.redirect_stdout(io.StringIO()):
