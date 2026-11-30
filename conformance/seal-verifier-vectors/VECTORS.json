@@ -1063,6 +1063,100 @@
         "attestation_digest"
       ],
       "seal": "v8_download_is_not_the_sealed_one/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_two_builds/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "VERIFIED",
+      "id": "v8_two_builds",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_two_builds/seal"
+    },
+    {
+      "downloads": {
+        "app": "v5_compile_devmatrix/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "VERIFIED",
+      "id": "v5_compile_devmatrix",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v5_compile_devmatrix/seal"
+    },
+    {
+      "downloads": {
+        "app": "v3_compile_devmatrix/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "VERIFIED",
+      "id": "v3_compile_devmatrix",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v3_compile_devmatrix/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_proof_of_no_test/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "FAILED",
+      "id": "v8_proof_of_no_test",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "proofs"
+      ],
+      "seal": "v8_proof_of_no_test/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_finished_on_no_day/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_finished_on_no_day/evidence",
+      "expect": "FAILED",
+      "id": "v8_qa_run_finished_on_no_day",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "qa_run_binding"
+      ],
+      "seal": "v8_qa_run_finished_on_no_day/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_no_score_no_signature_and_manifest_of_another_seal/downloads/app.json"
+      },
+      "evidence": "v8_no_score_no_signature_and_manifest_of_another_seal/evidence",
+      "expect": "FAILED",
+      "id": "v8_no_score_no_signature_and_manifest_of_another_seal",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "basis_measurer",
+        "signature"
+      ],
+      "seal": "v8_no_score_no_signature_and_manifest_of_another_seal/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_no_signature_and_manifest_of_no_version/downloads/app.json"
+      },
+      "evidence": "v8_no_signature_and_manifest_of_no_version/evidence",
+      "expect": "FAILED",
+      "id": "v8_no_signature_and_manifest_of_no_version",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_refused",
+        "signature"
+      ],
+      "seal": "v8_no_signature_and_manifest_of_no_version/seal"
     }
   ]
 }

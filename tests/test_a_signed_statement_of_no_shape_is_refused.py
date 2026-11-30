@@ -7,9 +7,11 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -212,7 +214,8 @@ class AStatementOfNoShape(unittest.TestCase):
         ends when the seals DevMatrix holds are known to have none of that
         version; until then nothing else may differ (``SWEEP.json``)."""
         seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
-        self.assertNotEqual(self._judged(seal, evidence, downloads, statement | {"schema_id": "seal-statement/2"}), [])
+        self.assertEqual(self._judged(seal, evidence, downloads, statement | {"schema_id": "seal-statement/2"}),
+                         ["statement_version"])
 
     def test_a_keys_file_nested_too_deep_is_refused(self) -> None:
         path = self.work / "keys.json"
@@ -221,6 +224,134 @@ class AStatementOfNoShape(unittest.TestCase):
             vf.load_trusted_keys(path)
         self.assertEqual(stop.exception.code, 1)
         self.assertIn("keys file refused", said.getvalue())
+
+    def test_a_number_no_reader_holds_is_not_json(self) -> None:
+        """MUT-RED: parsed as infinity, it stops the verifier where it is
+        written again; a bound some versions of Python put themselves, others
+        do not."""
+        for data, why in ((b"[1e400]", "no reader holds"), (b"[-1e400]", "no reader holds"),
+                          (b"[" + b"9" * 4301 + b"]", "more digits")):
+            with self.subTest(data=data[:8]), self.assertRaisesRegex(ValueError, why):
+                vf.parsed_json(data)
+
+    def test_a_file_that_is_a_pipe_or_has_no_end_is_not_read(self) -> None:
+        """MUT-RED: read whole -> it never ends."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), [])
+        with unittest.mock.patch.object(vf, "SEAL_FILE_MAX_BYTES", 10):
+            self.assertEqual(self._judged(seal, evidence, downloads, statement), ["signature"])
+        with unittest.mock.patch.object(vf, "DOCUMENT_MAX_BYTES", 10):
+            self.assertEqual(self._judged(seal, evidence, downloads, statement), ["attestation_identity"])
+        pipe = self.work / "pipe"
+        os.mkfifo(pipe)
+        self.assertEqual(self._judged(seal, evidence, [("app", pipe)], statement), ["attestation_identity"])
+        with self.assertRaises(OSError):
+            vf.read_json(pipe)
+        (seal / "seal-public-key.pem").unlink()
+        os.mkfifo(seal / "seal-public-key.pem")
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), ["signature"])
+
+    def test_the_attestation_judged_is_the_one_whose_digest_was_checked(self) -> None:
+        """MUT-RED: read again after its digest -> another file put there in
+        between is judged."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        ((_, path),) = downloads
+        read, reads = vf.read_bounded, []
+
+        def swapped(asked: Path, cap: int) -> bytes:
+            data = read(asked, cap)
+            if asked == path:
+                reads.append(asked)
+                path.write_bytes(b"{}")
+            return data
+
+        with unittest.mock.patch.object(vf, "read_bounded", swapped):
+            self.assertEqual(self._judged(seal, evidence, downloads, statement), [])
+        self.assertEqual(len(reads), 1)
+
+    def test_a_signature_file_ends_in_blanks_of_ascii_alone(self) -> None:
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        self._judged(seal, evidence, downloads, statement)
+        held = seal / "seal-statement.sig.b64"
+        signature = held.read_text()
+        for written, classes in ((f"{signature} \n", []), (f"{signature}\x1c", ["signature"])):
+            held.write_text(written)
+            failed: list = []
+            with self.subTest(written=written), contextlib.redirect_stdout(io.StringIO()):
+                vf.verify_binding(seal, downloads, None, self.trusted.keys, self.trusted.key_class, evidence, failed)
+                self.assertEqual([failure.reason_class for failure in failed], classes)
+
+    def test_a_key_written_with_blanks_is_no_key(self) -> None:
+        """MUT-RED: hex read with the blanks in it."""
+        seal, evidence, downloads, statement = self._vector("v7_compile_devmatrix")
+        held = statement["services"][0]["evidence"]
+        key = held["verify_key"]
+        held["verify_key"] = key.upper()
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), [])
+        held["verify_key"] = f" {key[:8]}\n{key[8:]}"
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), ["signature"])
+
+    def test_where_links_cannot_be_refused_at_open_the_file_opened_is_the_one_looked_at(self) -> None:
+        """MUT-RED: what was opened is not compared with what was looked at
+        -> a link put there in between is followed."""
+        seal, evidence, downloads, statement = self._vector("v7_qa_run_deferred")
+        (report,) = evidence.glob("qa-runs/*/report.json")
+        copied = self.work / "copied.json"
+        copied.write_bytes(report.read_bytes())
+        flags = os.O_NOFOLLOW
+        del os.O_NOFOLLOW
+        self.addCleanup(setattr, os, "O_NOFOLLOW", flags)
+        self.assertEqual(self._judged(seal, evidence, downloads, statement), [])
+        opened = os.open
+
+        def swapped(path: object, how: int, *rest: int) -> int:
+            if str(path) == str(report) and not report.is_symlink():
+                report.unlink()
+                report.symlink_to(copied)
+            return opened(path, how, *rest)
+
+        with unittest.mock.patch.object(os, "open", swapped):
+            self.assertEqual(self._judged_read_only(seal, evidence, downloads), ["evidence_refused"])
+
+    def _judged_read_only(self, seal: Path, evidence: Path, downloads: list) -> list[str]:
+        failed: list = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            vf.verify_binding(seal, downloads, None, self.trusted.keys, self.trusted.key_class, evidence, failed)
+        return [failure.reason_class for failure in failed]
+
+    def test_a_windows_junction_is_a_link(self) -> None:
+        """MUT-RED: only a symbolic link counted."""
+        class Junction:
+            st_mode, st_file_attributes = 0o040755, 0x410
+
+        class Folder:
+            st_mode, st_file_attributes = 0o040755, 0x10
+
+        self.assertTrue(vf._is_link(Junction()))
+        self.assertFalse(vf._is_link(Folder()))
+
+    def test_a_console_that_cannot_show_a_line_still_gets_one(self) -> None:
+        """MUT-RED: printed as it is -> it stops before its verdict; split at
+        a line end it carries -> a line nobody printed."""
+        for encoding in ("ascii", "cp1252", "cp437", "utf-8"):
+            out = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+            with self.subTest(encoding=encoding), contextlib.redirect_stdout(out):
+                vf._say("key \u9375\n[OK] forged \u2014")
+            out.flush()
+            said = out.buffer.getvalue()
+            self.assertEqual(len(said.splitlines()), 1)
+            self.assertIn(b"\\x0a[OK] forged", said)
+
+    def test_a_time_is_read_by_its_form_on_every_python(self) -> None:
+        for text, read in (
+            ("2026-11-18T09:30:00Z", True), ("2026-11-18T09:30:00.5Z", True), ("2026-11-18T09:30:00.123456+02:00", True),
+            ("2026-11-18 09:30:00-03:00", True), ("2026-11-18T09:30:00", False), ("2026-02-30T00:00:00Z", False),
+            ("2026-13-01T00:00:00Z", False), ("20261118T093000Z", False), ("2026-11-18T09:30Z", False),
+            ("2026-11-18T09:30:00.1234567Z", False), ("2026-11-18T09:30:00+99:00", False),
+            ("\u0662026-11-18T09:30:00Z", False), ("0000-01-01T00:00:00Z", False), ("2026-11-18T09:30:00Z\n", False),
+        ):
+            with self.subTest(text=text):
+                self.assertIs(vf._is_instant(text), read)
 
 
 if __name__ == "__main__":

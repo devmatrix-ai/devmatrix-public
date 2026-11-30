@@ -20,13 +20,19 @@
   service whose stated measurer, score or grade do not agree, from
   `seal-statement/3`; a client grade without exactly its version's fields; a
   fingerprint attestation that is not two SHA-256 digests; a JSON file that is
-  not UTF-8, names a key twice or holds NaN; a key of an unsupported
-  algorithm, by name; a keys file whose `key_id` is not text. A file that is
+  not UTF-8, names a key twice, or holds NaN or a number no reader holds
+  (`1e400`); a key of an unsupported algorithm, by name, or one written with
+  blanks; a keys file whose `key_id` is not text; a time that is on no
+  calendar or names no zone; a file that is a pipe, or over 8 MB in a seal or
+  64 MB anywhere else (`<(...)` is a pipe: name a file). A file that is
   not the sealed attestation is refused before anything in it is read, and a
   printed line escapes every control character. A grade of A+ on the compile
   states no proofs and verifies. A refused keys file writes the class `key`.
   `conformance/seal-verifier-vectors` gains a vector per rule and `SWEEP.json`
-  (every one-value edit of four seals, with what it is judged). One difference
+  (edits of eight seals, one at a time and two together, with what each is
+  judged). Evidence is now read on Windows too, where a link or a junction is
+  refused as elsewhere, and a manifest of no known shape is refused for that
+  alone. One difference
   stays: a `seal-statement/2` with an attestation fails here («re-seal») and
   verifies there.
 - **A seal over a QA run report up to version 9 verifies.** A

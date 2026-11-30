@@ -1,12 +1,13 @@
-"""One-value edits of the shared seal vectors, judged by any seal verifier.
+"""Edits of the shared seal vectors, judged by any seal verifier.
 
 ``sweep.py`` of the set is this file byte for byte, so the bundled and the
 public verifier run exactly the same edits: every value of every document a
-seal bundle holds removed, replaced by a value of each kind, an unknown key
-added to each object, the first row of each list doubled. Whatever signs or
-digests the edited document is signed and digested again, so each edit shows
-what a signed document of that content gets. ``SWEEP.json`` states the
-vectors and what each edit is judged.
+seal bundle holds removed, replaced by a value of each kind (each text also
+by others of its kind), an unknown key added to each object, the first row of
+each list doubled; then every two defects of a bundle together. Whatever
+signs or digests the edited document is signed and digested again, so each
+edit shows what a signed document of that content gets. ``SWEEP.json`` states
+the vectors and what each edit is judged.
 
 The key it signs with is the set's fixture key, made from a published text:
 it is trusted by the set's own keys file and by no other.
@@ -20,6 +21,7 @@ import hashlib
 import json
 import shutil
 from collections.abc import Callable, Iterator
+from itertools import combinations_with_replacement
 from pathlib import Path
 from typing import Union
 
@@ -36,7 +38,23 @@ SCHEMA = "seal-verifier-sweep/1"
 #: What a verifier that raised is said to have answered: never an answer.
 RAISED = ["raised"]
 _SIGNER = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"seal-verifier-vectors: the fixture seal key").digest())
-_REPLACEMENTS: tuple[Json, ...] = (None, -1, True, [], {}, "", "x", 10**12)
+#: ``float("inf")`` is written 1e400: JSON, and a number no reader holds.
+_REPLACEMENTS: tuple[Json, ...] = (None, -1, True, [], {}, "", "x", 10**12, float("inf"), "app", "app::t\nx",
+                                   "2026-02-30T00:00:00Z")
+_OTHER_DIGITS = str.maketrans("0123456789", "".join(chr(0x660 + digit) for digit in range(10)))
+
+
+def _text(document: Json) -> str:
+    return json.dumps(document, sort_keys=True, separators=(",", ":")).replace("Infinity", "1e400")
+
+
+def _others(held: Json) -> list[Json]:
+    """What a value is replaced by: one of each kind, and for a text others
+    close to it."""
+    near: list[Json] = []
+    if isinstance(held, str):
+        near = [f"{held}\n", f" {held}", held.upper(), held.translate(_OTHER_DIGITS)]
+    return [other for other in [*_REPLACEMENTS, *near] if other != held or type(other) is not type(held)]
 
 
 #: Where a value is: the keys and indexes that lead to it from the root.
@@ -44,15 +62,16 @@ At = tuple[Union[str, int], ...]
 
 
 def _paths(value: Json, at: At = ()) -> Iterator[tuple[At, Json]]:
-    """Every value of the document and where it is, the first row standing
-    for a list's."""
+    """Every value of the document and where it is, the first row and the
+    last standing for a list's."""
     if isinstance(value, dict):
         for key in sorted(value):
             yield (*at, key), value[key]
             yield from _paths(value[key], (*at, key))
     elif isinstance(value, list) and value:
-        yield (*at, 0), value[0]
-        yield from _paths(value[0], (*at, 0))
+        for row in sorted({0, len(value) - 1}):
+            yield (*at, row), value[row]
+            yield from _paths(value[row], (*at, row))
 
 
 def _edited(value: Json, at: At, change: Callable[[Json], Json]) -> Json:
@@ -70,7 +89,7 @@ def _without(step: Union[str, int]) -> Callable[[Json], Json]:
         if isinstance(held, dict):
             return {key: value for key, value in held.items() if key != step}
         assert isinstance(held, list)
-        return held[1:]
+        return [row for index, row in enumerate(held) if index != step]
     return change
 
 
@@ -85,9 +104,9 @@ def _grown(held: Json) -> Json:
 def edits(document: Json) -> Iterator[Json]:
     """Every edit of ``document``, always in one order."""
     places: list[tuple[At, Json]] = list(_paths(document))
-    for at, _held in places:
+    for at, replaced in places:
         yield _edited(document, at[:-1], _without(at[-1]))
-        for other in _REPLACEMENTS:
+        for other in _others(replaced):
             yield _edited(document, at, lambda _old, other=other: other)
     for at, held in [((), document), *places]:
         if isinstance(held, dict) or (isinstance(held, list) and held):
@@ -106,7 +125,7 @@ class _Bundle:
         self.statement = json.loads((self.seal / "seal-statement.json").read_bytes())
 
     def sign(self, statement: Json) -> None:
-        data = json.dumps(statement).encode("utf-8")
+        data = _text(statement).encode("utf-8")
         for folder in (self.seal, self.evidence):
             if folder is not None:
                 (folder / "seal-statement.json").write_bytes(data)
@@ -140,7 +159,7 @@ def _documents(bundle: _Bundle, judge: Judge) -> Iterator[tuple[str, list[list[s
         kept = path.read_bytes()
         answers = []
         for edited in edits(json.loads(kept)):
-            path.write_text(json.dumps(edited))
+            path.write_text(_text(edited))
             statement = copy.deepcopy(bundle.statement)
             for sealed in statement["services"]:
                 if sealed["name"] == service:
@@ -157,7 +176,7 @@ def _documents(bundle: _Bundle, judge: Judge) -> Iterator[tuple[str, list[list[s
     kept = listed.read_bytes()
     answers = []
     for edited in edits(json.loads(kept)):
-        listed.write_text(json.dumps(edited))
+        listed.write_text(_text(edited))
         answers.append(bundle.judged(judge))
     listed.write_bytes(kept)
     yield "manifest", answers
@@ -167,7 +186,7 @@ def _documents(bundle: _Bundle, judge: Judge) -> Iterator[tuple[str, list[list[s
             kept = path.read_bytes()
             answers = []
             for edited in edits(json.loads(kept)):
-                path.write_text(json.dumps(edited, sort_keys=True, separators=(",", ":")))
+                path.write_text(_text(edited))
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 statement = copy.deepcopy(bundle.statement)
                 for sealed in statement["services"]:
@@ -180,15 +199,134 @@ def _documents(bundle: _Bundle, judge: Judge) -> Iterator[tuple[str, list[list[s
             yield signs, answers
 
 
+def _row(document: Json, *at: Union[str, int]) -> dict[str, Json]:
+    """The object at ``at``."""
+    for step in at:
+        if isinstance(document, dict):
+            assert isinstance(step, str)
+            document = document[step]
+        else:
+            assert isinstance(document, list) and isinstance(step, int)
+            document = document[step]
+    assert isinstance(document, dict)
+    return document
+
+
+def _no_score(statement: Json) -> None:
+    _row(statement, "platform")["qa_score_hundredths"] = -1
+
+
+def _unknown_field(statement: Json) -> None:
+    _row(statement)["zz"] = 1
+
+
+def _unsigned_evidence(statement: Json) -> None:
+    _row(statement, "services", 0, "evidence")["content_hash"] = "d" * 64
+
+
+def _another_document(statement: Json) -> None:
+    _row(statement, "services", 0, "fingerprint_attestation")["document_sha256"] = "sha256:" + "2" * 64
+
+
+def _another_spec(statement: Json) -> None:
+    _row(statement, "services", 0)["spec_hash"] = "3" * 64
+
+
+#: A report of a build no vector seals.
+_STRAY = "qa-runs/00000000-0000-0000-0000-00000000ffff/report.json"
+
+
+def _stray_report(evidence: Path, manifest: dict[str, Json]) -> None:
+    files = manifest["files"]
+    assert isinstance(files, list)
+    data = b"{}"
+    (evidence / _STRAY).parent.mkdir(parents=True, exist_ok=True)
+    (evidence / _STRAY).write_bytes(data)
+    files.append({"path": _STRAY, "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)})
+
+
+def _unlisted_file(evidence: Path, manifest: dict[str, Json]) -> None:
+    manifest["files"] = [entry for entry in _listed(manifest) if entry["path"] != "seal-public-key.pem"]
+
+
+def _another_digest(evidence: Path, manifest: dict[str, Json]) -> None:
+    _listed(manifest)[0]["sha256"] = "4" * 64
+
+
+def _another_seal(evidence: Path, manifest: dict[str, Json]) -> None:
+    manifest["seal_hash"] = "5" * 64
+
+
+def _no_version(evidence: Path, manifest: dict[str, Json]) -> None:
+    manifest["schema"] = "x"
+
+
+def _absent_not_a_list(evidence: Path, manifest: dict[str, Json]) -> None:
+    manifest["absent"] = "x"
+
+
+def _a_link(evidence: Path, manifest: dict[str, Json]) -> None:
+    (evidence / "VERIFY.md").symlink_to(evidence / "seal-statement.json")
+
+
+def _listed(manifest: dict[str, Json]) -> list[dict[str, Json]]:
+    files = manifest["files"]
+    assert isinstance(files, list)
+    return [_row(entry) for entry in files]
+
+
+_IN_STATEMENT = (_no_score, _unknown_field, _unsigned_evidence, _another_document, _another_spec)
+_IN_EVIDENCE = (_stray_report, _unlisted_file, _another_digest, _another_seal, _no_version, _absent_not_a_list, _a_link)
+
+
+def _with_evidence(bundle: _Bundle) -> Path:
+    """The vector's evidence folder; one of its seal files alone where it has
+    none (a seal up to /6 rests on no file)."""
+    if bundle.evidence is None:
+        bundle.evidence = bundle.root / "evidence"
+        shutil.copytree(bundle.seal, bundle.evidence)
+        files: list[Json] = [{"path": path.name, "sha256": "", "size_bytes": 0}
+                             for path in sorted(bundle.seal.iterdir()) if path.suffix != ".md" and path.suffix != ".py"]
+        (bundle.evidence / "MANIFEST.json").write_text(_text({
+            "schema": "seal-evidence-bundle/1", "seal_hash": bundle.statement["seal_hash"], "files": files, "absent": [],
+        }))
+    return bundle.evidence
+
+
+def _together(set_root: Path, vector: str, work: Path, judge: Judge) -> list[list[str]]:
+    """What each defect of a bundle, and every two of them, are judged."""
+    answers = []
+    chosen = [*_IN_STATEMENT, *_IN_EVIDENCE]
+    for place, pair in enumerate(combinations_with_replacement(range(len(chosen)), 2)):
+        bundle = _Bundle(set_root, vector, work / f"{vector}-{place}")
+        evidence = _with_evidence(bundle)
+        bundle.sign(bundle.statement)
+        assert place or bundle.judged(judge) == [], f"{vector} does not verify with its evidence folder"
+        defects = [chosen[index] for index in sorted(set(pair))]
+        statement = copy.deepcopy(bundle.statement)
+        for defect in _IN_STATEMENT:
+            if defect in defects:
+                defect(statement)
+        bundle.sign(statement)
+        manifest = _row(json.loads((evidence / "MANIFEST.json").read_bytes()))
+        for change in _IN_EVIDENCE:
+            if change in defects:
+                change(evidence, manifest)
+        (evidence / "MANIFEST.json").write_text(_text(manifest))
+        answers.append(bundle.judged(judge))
+    return answers
+
+
 def swept(
     set_root: Path, vectors: list[str], work: Path, judge: Judge, reads_keys: ReadsKeys,
 ) -> dict[str, dict[str, list[list[str]]]]:
     """What every edit is judged, by vector and document, edits in order."""
-    answers = {vector: dict(_documents(_Bundle(set_root, vector, work), judge)) for vector in vectors}
+    answers = {vector: {**dict(_documents(_Bundle(set_root, vector, work), judge)),
+                        "together": _together(set_root, vector, work, judge)} for vector in vectors}
     keys = work / "keys.json"
     read: list[list[str]] = []
     for edited in edits(json.loads((set_root / "keys.fixture.json").read_bytes())):
-        keys.write_text(json.dumps(edited))
+        keys.write_text(_text(edited))
         try:
             read.append([] if reads_keys(keys) else ["key"])
         except Exception:  # whatever it raises is no answer

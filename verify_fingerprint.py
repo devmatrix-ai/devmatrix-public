@@ -30,7 +30,7 @@ import sys
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 #: The public keys that sign DevMatrix evidence, published with this script.
@@ -124,12 +124,38 @@ def sha256_directory(dirpath: Path) -> str:
     return sha256.hexdigest()
 
 
+#: The digits of the longest whole number read.
+_MAX_DIGITS = 4300
+#: The most bytes of a file of a seal, and of any JSON document read: more is
+#: not read.
+SEAL_FILE_MAX_BYTES = 8 * 1024 * 1024
+DOCUMENT_MAX_BYTES = 64 * 1024 * 1024
+
+
+class NotRead(OSError):
+    """The file is not one that is read: not a regular file, or over its bound."""
+
+
+def read_bounded(path: Path, cap: int) -> bytes:
+    """The bytes of the regular file ``path`` (a pipe would never end), at
+    most ``cap`` of them; ``OSError`` otherwise."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise NotRead(f"{path} is not a regular file")
+        data = handle.read(cap + 1)
+    if len(data) > cap:
+        raise NotRead(f"{path} is larger than {cap} bytes")
+    return data
+
+
 def parsed_json(data: bytes) -> object:
     """The JSON document ``data`` holds. ``ValueError`` when it is not JSON in
     UTF-8, names one key of an object twice (two readers would read two
-    documents), holds a number JSON has not (NaN), is nested too deep to read
-    or holds a text that is not Unicode (half a surrogate pair), so no file
-    stops a run before its verdict."""
+    documents), holds a number JSON has not (NaN) or one no reader holds
+    (1e400, or a whole number of thousands of digits), is nested too deep to
+    read or holds a text that is not Unicode (half a surrogate pair), so no
+    file stops a run before its verdict."""
     def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
         held = dict(pairs)
         if len(held) != len(pairs):
@@ -139,8 +165,20 @@ def parsed_json(data: bytes) -> object:
     def no_number(text: str) -> None:
         raise ValueError(f"{text} is not a JSON number")
 
+    def whole(text: str) -> int:
+        if len(text) > _MAX_DIGITS:
+            raise ValueError("a number is of more digits than any document states")
+        return int(text)
+
+    def decimal(text: str) -> float:
+        number = float(text)
+        if number in (float("inf"), float("-inf")):
+            raise ValueError(f"{text} is a number no reader holds")
+        return number
+
     try:
-        document = json.loads(data.decode("utf-8"), object_pairs_hook=once, parse_constant=no_number)
+        document = json.loads(data.decode("utf-8"), object_pairs_hook=once, parse_constant=no_number,
+                              parse_int=whole, parse_float=decimal)
         json.dumps(document, ensure_ascii=False).encode("utf-8")
     except RecursionError:
         raise ValueError("nested too deep to read") from None
@@ -149,7 +187,7 @@ def parsed_json(data: bytes) -> object:
 
 def read_json(filepath: Path) -> dict:
     """Read a JSON object from ``filepath``."""
-    data = parsed_json(filepath.read_bytes())
+    data = parsed_json(read_bounded(filepath, DOCUMENT_MAX_BYTES))
     if not isinstance(data, dict):
         raise ValueError(f"{filepath} does not hold a JSON object")
     return data
@@ -334,13 +372,21 @@ def class_refusal(entry: dict, key_id: object, accept: str, document: str) -> st
 
 
 
+_ZONED = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?"
+                    r"(?:Z|([+-])([0-9]{2}):([0-9]{2}))")
+
+
 def _instant(value: object, what: str) -> datetime:
-    if not isinstance(value, str):
-        raise ValueError(f"{what} is not a timestamp")
-    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if instant.tzinfo is None:
-        raise ValueError(f"{what} names no time zone")
-    return instant
+    """The zoned instant ``value`` names, or ``ValueError``: read by its form,
+    never by what a version of Python takes for one."""
+    match = _ZONED.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise ValueError(f"{what} names no time zone, or is not a timestamp")
+    year, month, day, hour, minute, second, fraction, sign, hours, minutes = match.groups()
+    offset = timedelta(hours=int(hours or 0), minutes=int(minutes or 0))
+    zone = timezone(-offset if sign == "-" else offset)
+    return datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                    int((fraction or "").ljust(6, "0")), zone)
 
 
 #: What acts on the reader's terminal instead of being read: control, format
@@ -363,9 +409,10 @@ def printable(text: object) -> str:
 
 
 def _say(text: str = "") -> None:
-    """Print ``text``, line by line, each as exactly what it says."""
-    for line in text.split("\n"):
-        print(printable(line))
+    """Print ``text`` as exactly one line; what the reader's console cannot
+    show is printed as its escape, never a stop before the verdict."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(printable(text).encode(encoding, "backslashreplace").decode(encoding))
 
 
 def _b64(value: object, what: str) -> bytes:
@@ -1280,7 +1327,7 @@ PLATFORM_SEALS_WITH_NOT_JUDGED = (PUBLISHED_PLATFORM_SEAL_V3, PUBLISHED_PLATFORM
 VERIFICATION_OF_RUN_BY = {"devmatrix": "devmatrix", "self_attested": "client"}
 _HEX64_ONLY = re.compile(r"[0-9a-f]{64}")
 _SEAL_KEY_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
-_SEALED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
+_SEALED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z")
 _BASE64 = re.compile(r"[A-Za-z0-9+/]{1,4096}={0,2}")
 _MAX_SEALED_SERVICES = 10_000
 
@@ -2319,16 +2366,16 @@ def _sealed_attestation_holds(sealed: object) -> bool:
     )
 
 
+_HEX_KEY = re.compile(r"[0-9a-fA-F]{64}")
+
+
 def _raw_key(text: str) -> bytes:
-    """The 32 bytes of a key written in hex or in base64, or ``ValueError``."""
-    for decode in (bytes.fromhex, lambda written: base64.b64decode(written, validate=True)):
-        try:
-            raw = decode(text)
-        except ValueError:
-            continue
-        if len(raw) == 32:
-            return raw
-    raise ValueError("not a 32-byte key")
+    """The 32 bytes of a key written in exactly its hex or its base64, or
+    ``ValueError``."""
+    raw = bytes.fromhex(text) if _HEX_KEY.fullmatch(text) else base64.b64decode(text, validate=True)
+    if len(raw) != 32:
+        raise ValueError("not a 32-byte key")
+    return raw
 
 
 def evidence_signature_findings(statement: dict) -> tuple[list[str], list[Failure]]:
@@ -2396,12 +2443,12 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
     missing = [name for name in SEAL_FILES if not (bundle / name).is_file()]
     if missing:
         raise BindingRefused(f"the seal bundle {bundle} lacks {missing}", "signature")
-    statement_bytes = (bundle / "seal-statement.json").read_bytes()
+    statement_bytes, signature_text, pem = (read_bounded(bundle / name, SEAL_FILE_MAX_BYTES) for name in SEAL_FILES)
     statement, parsed = _json_of(statement_bytes)
     if not parsed or not isinstance(statement, dict):
         raise BindingRefused("the seal statement is not a JSON object", "signature")
     try:
-        signature = _b64((bundle / "seal-statement.sig.b64").read_text(encoding="ascii").strip(), "seal signature")
+        signature = _b64(signature_text.strip().decode("ascii"), "seal signature")
     except ValueError as exc:
         raise BindingRefused(f"seal: {exc}", "signature") from exc
     try:
@@ -2411,7 +2458,7 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
     except ImportError as exc:
         raise BindingRefused("the 'cryptography' package is required (pip install cryptography)", "signature") from exc
     try:
-        pem_key = serialization.load_pem_public_key((bundle / "seal-public-key.pem").read_bytes())
+        pem_key = serialization.load_pem_public_key(pem)
     except (ValueError, UnsupportedAlgorithm) as exc:
         raise BindingRefused(f"seal: seal-public-key.pem is not a public key: {exc}", "key") from exc
     if not isinstance(pem_key, Ed25519PublicKey):
@@ -2447,8 +2494,8 @@ def read_signed_seal(bundle: Path, keys: list[dict], accept: str = PRODUCTION) -
     return statement, lines, statement_bytes
 
 
-def _delivered(path: Path) -> tuple[bytes, dict]:
-    data = path.read_bytes()
+def _delivered(path: Path, data: bytes) -> dict:
+    """The attestation ``data``, the bytes of ``path``, holds."""
     document, parsed = _json_of(data)
     if parsed and isinstance(document, dict) and document.get("schema") == DELIVERED_ATTESTATION_SCHEMA_V1:
         raise BindingRefused(
@@ -2466,7 +2513,7 @@ def _delivered(path: Path) -> tuple[bytes, dict]:
         raise BindingRefused(f"{path} states no spec identity", "attestation_identity")
     if reproducible_sha256(reproducible) != document.get("reproducible_sha256"):
         raise BindingRefused(f"{path}: reproducible_sha256 is not the digest of its reproducible block", "attestation_digest")
-    return data, document
+    return document
 
 
 # ---------------------------------------------------------------------------
@@ -2757,7 +2804,8 @@ def bind_attestation(
     sealed_attestation = sealed.get("fingerprint_attestation")
     if not isinstance(sealed_attestation, dict):
         return [Failure(f"{service}: the seal states no fingerprint attestation for it", "attestation_digest")]
-    digest = _sha256_prefixed(path.read_bytes())
+    data = read_bounded(path, DOCUMENT_MAX_BYTES)
+    digest = _sha256_prefixed(data)
     lines.append(f"      {service}: delivered attestation {digest}")
     if sealed_attestation.get("document_sha256") != digest:
         return [Failure(
@@ -2766,7 +2814,7 @@ def bind_attestation(
         )]
     lines.append(f"[OK] {service}: the delivered attestation is the sealed one")
     try:
-        data, document = _delivered(path)
+        document = _delivered(path, data)
     except BindingRefused as refused:
         return [refused.failure.under(f"{service}: ")]
     failures: list[Failure] = []
@@ -3260,6 +3308,14 @@ def _unknown_source(source: object) -> str:
     return "names a QA run report projected from an unknown version"
 
 
+def _is_instant(text: str) -> bool:
+    try:
+        _instant(text, "time")
+    except ValueError:
+        return False
+    return True
+
+
 def _report_predates_proofs(sealed: dict) -> bool:
     """Whether the QA run report a service rests on predates proofs: its
     version (seal-statement/7), or the version its sealed projection was made
@@ -3300,7 +3356,8 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
         return Failure(f"names a QA run report of an unknown version {run['report_schema_id']!r}", "qa_run_binding")
     if not (isinstance(run["report_sha256"], str) and _HEX64_ONLY.fullmatch(run["report_sha256"])):
         return Failure("states no digest of its QA run report", "qa_run_binding")
-    if not (isinstance(run["finished_at"], str) and _SEALED_AT.fullmatch(run["finished_at"])):
+    if not (isinstance(run["finished_at"], str) and _SEALED_AT.fullmatch(run["finished_at"])
+            and _is_instant(run["finished_at"])):
         return Failure("states no time its QA run finished", "qa_run_binding")
     if run["letter"] != sealed.get("grade"):
         return Failure("states a grade that is not its QA run's", "qa_run_binding")
@@ -3568,18 +3625,24 @@ def _evidence_folder_known(name: str) -> bool:
     return bool(_EVIDENCE_FOLDER.fullmatch(name))
 
 
+_REPARSE_POINT = 0x400
+
+
+def _is_link(info: os.stat_result) -> bool:
+    """Whether what was looked at (``lstat``) is a link: a symbolic one, or a
+    Windows reparse point (a junction is no symbolic link)."""
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
 def read_evidence(root: Path, services: int) -> dict[str, bytes]:
     """Every file of the unzipped evidence bundle ``root``, by its name in
     the bundle. Refused (:class:`EvidenceRefused`) at the first link (file or
     folder), file that is not a regular file (checked again once opened), name
     or folder the bundle never holds, folder that cannot be read, file over
     its bound, more than ``EVIDENCE_MAX_FILES`` entries, or more bytes than the
-    bound for ``services`` sealed services. A platform that cannot open a file
-    without following a link is refused rather than followed."""
-    nofollow = getattr(os, "O_NOFOLLOW", None)
-    if nofollow is None:
-        raise EvidenceRefused("this platform cannot open a file without following a link")
-    if root.is_symlink() or not root.is_dir():
+    bound for ``services`` sealed services. Where a file cannot be opened
+    without following a link, what was opened is the very file looked at."""
+    if _is_link(os.lstat(root)) or not root.is_dir():
         raise EvidenceRefused(f"{_shown(str(root))} is not a folder (a link is not followed)")
     total_cap = evidence_total_cap(services)
     held: dict[str, bytes] = {}
@@ -3592,7 +3655,7 @@ def read_evidence(root: Path, services: int) -> dict[str, bytes]:
     for folder, subfolders, files in os.walk(root, onerror=unreadable, followlinks=False):
         for sub in sorted(subfolders):
             name = os.path.relpath(os.path.join(folder, sub), root).replace(os.sep, "/")
-            if os.path.islink(os.path.join(folder, sub)):
+            if _is_link(os.lstat(os.path.join(folder, sub))):
                 raise EvidenceRefused(f"{_shown(name)} is a link; links are not followed")
             if not _evidence_folder_known(name):
                 raise EvidenceRefused(f"{_shown(name)} is not a folder an evidence bundle holds")
@@ -3603,16 +3666,18 @@ def read_evidence(root: Path, services: int) -> dict[str, bytes]:
             path = os.path.join(folder, file)
             name = os.path.relpath(path, root).replace(os.sep, "/")
             info = os.lstat(path)
-            if not stat.S_ISREG(info.st_mode):
+            if _is_link(info) or not stat.S_ISREG(info.st_mode):
                 raise EvidenceRefused(f"{_shown(name)} is not a regular file (a link is not followed)")
             cap = _evidence_name_cap(name)
             if cap is None:
                 raise EvidenceRefused(f"{_shown(name)} is not a file an evidence bundle holds")
             if info.st_size > cap:
                 raise EvidenceRefused(f"{_shown(name)} is over its bound of {cap} bytes")
-            descriptor = os.open(path, os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0))
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                                 | getattr(os, "O_BINARY", 0))
             with os.fdopen(descriptor, "rb") as handle:
-                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                opened = os.fstat(handle.fileno())
+                if not stat.S_ISREG(opened.st_mode) or not info.st_ino or opened.st_ino != info.st_ino:
                     raise EvidenceRefused(f"{_shown(name)} is not a regular file (a link is not followed)")
                 data = handle.read(cap + 1)
             if len(data) > cap:
@@ -3652,27 +3717,27 @@ def _manifest_failures(held: dict[str, bytes], statement: dict, statement_bytes:
     if not (isinstance(manifest, dict) and set(manifest) == {"schema", "seal_hash", "files", "absent"}
             and manifest["schema"] == EVIDENCE_SCHEMA):
         return [Failure(f"evidence: {EVIDENCE_MANIFEST} is not a {EVIDENCE_SCHEMA} manifest", "evidence_refused")], {}
-    failures: list[Failure] = []
-    if manifest["seal_hash"] != statement.get("seal_hash"):
-        failures.append(Failure("evidence: the bundle is of another seal than the statement verified", "evidence_tampered"))
     files, absent = manifest["files"], manifest["absent"]
     if not all(isinstance(entries, list) and all(
         isinstance(e, dict) and isinstance(e.get("path"), str) and e["path"] for e in entries
     ) for entries in (files, absent)):
-        return failures + [Failure("evidence: the manifest's entries are not each a file named by its path",
-                                   "evidence_refused")], {}
+        return [Failure("evidence: the manifest's entries are not each a file named by its path",
+                        "evidence_refused")], {}
     if not (isinstance(files, list) and all(
         isinstance(e, dict) and set(e) == {"path", "sha256", "size_bytes"} and isinstance(e["path"], str)
         and isinstance(e["sha256"], str) and type(e["size_bytes"]) is int
         for e in files
     )):
-        return failures + [Failure("evidence: the manifest's files are not each a path, a digest and a size", "evidence_refused")], {}
+        return [Failure("evidence: the manifest's files are not each a path, a digest and a size", "evidence_refused")], {}
     if not (isinstance(absent, list) and all(
         isinstance(e, dict) and set(e) == {"path", "state", "reason"} and isinstance(e["path"], str)
         and isinstance(e["state"], str) and (e["reason"] is None or isinstance(e["reason"], str))
         for e in absent
     )):
-        return failures + [Failure("evidence: the manifest's absent files are not each a path, a state and a reason", "evidence_refused")], {}
+        return [Failure("evidence: the manifest's absent files are not each a path, a state and a reason", "evidence_refused")], {}
+    failures: list[Failure] = []
+    if manifest["seal_hash"] != statement.get("seal_hash"):
+        failures.append(Failure("evidence: the bundle is of another seal than the statement verified", "evidence_tampered"))
     listed = {entry["path"]: entry for entry in files}
     unlisted = sorted(set(held) - EVIDENCE_UNLISTED_FILES - set(listed))
     if unlisted:
@@ -4249,6 +4314,16 @@ def exit_with_verdict(
     sys.exit(0)
 
 
+def _document(path: Path) -> dict:
+    """The JSON object ``path`` holds; exits 1 naming why when it is none."""
+    try:
+        return read_json(path)
+    except (OSError, ValueError) as exc:
+        _say(f"[FAIL] cannot read {path}: {exc}")
+        _say("VERIFICATION FAILED")
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Verify DevMatrix build fingerprints",
@@ -4364,7 +4439,7 @@ Examples:
         _say(f"ERROR: Fingerprint file not found: {args.fingerprint}")
         sys.exit(1)
 
-    evidence = read_json(args.fingerprint)
+    evidence = _document(args.fingerprint)
     fingerprint = flatten_fingerprint(evidence)
     trusted = load_trusted_keys(args.keys)
     keys, accept = trusted.keys, trusted.key_class
@@ -4373,7 +4448,8 @@ Examples:
     _say("DevMatrix Build Fingerprint Verification")
     _say("=" * 60)
     _say(keys_line(trusted))
-    _say(f"\nFingerprint: {args.fingerprint}")
+    _say()
+    _say(f"Fingerprint: {args.fingerprint}")
     print_identity(evidence)
     _say()
 
@@ -4400,7 +4476,7 @@ Examples:
             _say(f"ERROR: Comparison fingerprint not found: {args.compare}")
             sys.exit(1)
 
-        evidence2 = read_json(args.compare)
+        evidence2 = _document(args.compare)
         _say(f"Comparing with: {args.compare}")
         print_identity(evidence2)
         if is_delivered_attestation(signed_payload(evidence2)):

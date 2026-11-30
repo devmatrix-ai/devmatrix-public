@@ -1,12 +1,12 @@
-"""The public verifier judges every one-value edit of the shared seal vectors
+"""The public verifier judges every edit of the shared seal vectors
 as the set states the bundled verifier does: by verdict and reason class. The
 edits are made by ``sweep.py``, which the set carries and its pin covers."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -14,10 +14,9 @@ import verify_fingerprint as vf
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = ROOT / "conformance" / "seal-verifier-vectors"
-_SPEC = importlib.util.spec_from_file_location("seal_verifier_sweep", VECTORS / "sweep.py")
-assert _SPEC is not None and _SPEC.loader is not None
-sweep = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(sweep)
+#: Read, never imported: an import would write its bytecode inside the set.
+sweep = types.ModuleType("seal_verifier_sweep")
+exec(compile((VECTORS / "sweep.py").read_bytes(), str(VECTORS / "sweep.py"), "exec"), sweep.__dict__)
 
 
 def _keys(path: Path) -> vf.TrustedKeys:
@@ -51,9 +50,9 @@ class EveryEdit(unittest.TestCase):
             answers = sweep.swept(VECTORS, stated["vectors"], Path(work), _judge, _reads_keys)
         self.assertEqual(sweep.differences(stated, answers), [])
         judged = [answer for held in answers.values() for each in held.values() for answer in each]
-        self.assertGreater(len(judged), 4000)
+        self.assertGreater(len(judged), 11000)
         self.assertNotIn(sweep.RAISED, judged)
-        self.assertGreater(sum(bool(answer) for answer in judged), 2500)
+        self.assertGreater(sum(bool(answer) for answer in judged), 9000)
 
 
 if __name__ == "__main__":
