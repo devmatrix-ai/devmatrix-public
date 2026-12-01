@@ -1183,6 +1183,18 @@
         "evidence_tampered"
       ],
       "seal": "v8_manifest_lists_its_readers_file/seal"
+    },
+    {
+      "downloads": {
+        "app": "v8_qa_run_graded_as_measured/downloads/app.json"
+      },
+      "evidence": "v8_qa_run_graded_as_measured/evidence",
+      "expect": "VERIFIED",
+      "id": "v8_qa_run_graded_as_measured",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v8_qa_run_graded_as_measured/seal"
     }
   ]
 }

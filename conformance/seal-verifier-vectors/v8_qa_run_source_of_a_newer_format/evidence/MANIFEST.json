@@ -18,12 +18,12 @@
     },
     {
       "path": "seal-statement.json",
-      "sha256": "c4f4c6a155059cdae2a1e9148a691a11ed4a9277a9a73b516f5ae856afb686b1",
+      "sha256": "71dc98c4cd957ddb85e75a1dd08effd51a3a75623bf81f6f6f4cf9ecd38baa00",
       "size_bytes": 2604
     },
     {
       "path": "seal-statement.sig.b64",
-      "sha256": "190814a823add45c17ac4e8aec8dcca201e035852100bc5ff917e3f7d8b09cdb",
+      "sha256": "09cd7b0afa2b172939fd869090cd7d1d63d24dfe05c83d6664e3c7fcb2a27e14",
       "size_bytes": 89
     }
   ],

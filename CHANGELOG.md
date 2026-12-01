@@ -37,14 +37,15 @@
   the bundle: they are not read, and no longer make it fail. One difference
   stays: a `seal-statement/2` with an attestation fails here («re-seal») and
   verifies there.
-- **A seal over a QA run report up to version 9 verifies.** A
+- **A seal over a QA run report up to version 10 verifies.** A
   `seal-statement/8` service may rest on a QA run report of version 1, 2 or 4
-  to 9. From version 9 the score has two decimals: the seal states it in
-  hundredths, and its whole percent on the run. A version 9 report may also
+  to 10. A version 10 run with a failed test reads B at most, and its score is
+  the one measured. From version 9 the score has two decimals: the seal states it in
+  hundredths, and its whole percent on the run. A report from version 9 may also
   state what failed, what crashed and what is advisory apart, with the checks
   outside the plan. With `--evidence` the three counts must be those of the
   tests the report lists, and no test may be in two lists; otherwise the seal
-  fails as evidence tampered with. A report of a version above 9 fails with «a
+  fails as evidence tampered with. A report of a version above 10 fails with «a
   newer format … update the verifier», never as tampering.
 - **A seal over a QA run that names the tests it did not judge verifies.**
   From version 4 the sealed QA run report names, per module, each test it did

@@ -1265,16 +1265,16 @@ QA_RUN_REPORT_SCHEMAS = ("qa-run-report/1", "qa-run-report/2")
 QA_RUN_REPORT_WITHOUT_PROOFS = "qa-run-report/1"
 #: The QA run report versions a sealed projection (seal-statement/8) may be
 #: made from: a completed run's. From qa-run-report/4 each module names the
-#: tests it did not judge; a report from qa-run-report/5 to qa-run-report/9 is
+#: tests it did not judge; a report from qa-run-report/5 to qa-run-report/10 is
 #: projected as its /4 reading, with what each version adds that a seal binds.
 QA_RUN_SOURCE_SCHEMAS = (
     "qa-run-report/1", "qa-run-report/2", "qa-run-report/4", "qa-run-report/5", "qa-run-report/6",
-    "qa-run-report/7", "qa-run-report/8", "qa-run-report/9",
+    "qa-run-report/7", "qa-run-report/8", "qa-run-report/9", "qa-run-report/10",
 )
 #: The versions whose score is to two decimals: the statement binds its whole
 #: percent, floored, on the run, and the score itself, in hundredths, on the
 #: service.
-QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9",)
+QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9", "qa-run-report/10")
 #: At most four digits: a longer one is no version this verifier counts.
 _QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]{0,3})")
 #: The fields of one test a sealed QA run report did not judge, exactly.

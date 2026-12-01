@@ -284,8 +284,8 @@ class ASealOfStatement8(unittest.TestCase):
              f"names a QA run report that is not a {vf.QA_RUN_REPORT_SEALED}"),
             ("an unknown source", lambda run: run.update(source_schema_id="qa-run-report/3"),
              "names a QA run report projected from an unknown version"),
-            ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/10"),
-             "names a QA run report of a newer format (qa-run-report/10) than this verifier reads: "
+            ("a source of a newer format", lambda run: run.update(source_schema_id="qa-run-report/11"),
+             "names a QA run report of a newer format (qa-run-report/11) than this verifier reads: "
              "update the verifier"),
             ("a version beyond counting", lambda run: run.update(source_schema_id="qa-run-report/" + "9" * 4301),
              "names a QA run report projected from an unknown version"),
@@ -300,6 +300,7 @@ class ASealOfStatement8(unittest.TestCase):
         whole percent not checked."""
         for case, source, score, hundredths in (
             ("another whole percent", "qa-run-report/9", 90, 9150),
+            ("another whole percent, version 10", "qa-run-report/10", 90, 9150),
             ("two decimals before version 9", "qa-run-report/8", 91, 9150),
         ):
             with self.subTest(case=case):
