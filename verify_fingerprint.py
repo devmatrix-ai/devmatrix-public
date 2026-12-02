@@ -1224,8 +1224,10 @@ SEAL_STATEMENT_WITH_BASIS = "seal-statement/7"
 #: one key, and the verifier never needs it. A QA run it rests on is bound
 #: through the sealed projection of its report (``qa-run-report-sealed/1``).
 SEAL_STATEMENT_WITH_TEST_IDS = "seal-statement/8"
+SEAL_STATEMENT_WITH_QA_GRADE = "seal-statement/9"
+STATEMENTS_WITH_TEST_IDS = (SEAL_STATEMENT_WITH_TEST_IDS, SEAL_STATEMENT_WITH_QA_GRADE)
 #: The statements that state what every grade rests on.
-SEAL_STATEMENTS_WITH_BASIS = (SEAL_STATEMENT_WITH_BASIS, SEAL_STATEMENT_WITH_TEST_IDS)
+SEAL_STATEMENTS_WITH_BASIS = (SEAL_STATEMENT_WITH_BASIS, *STATEMENTS_WITH_TEST_IDS)
 #: The statements that state the grade floor and every failed test.
 SEAL_STATEMENTS_WITH_FLOOR = (SEAL_STATEMENT_WITH_FLOOR, SEAL_STATEMENT_WITH_NOT_JUDGED, *SEAL_STATEMENTS_WITH_BASIS)
 #: The statements that count and name their tests not judged.
@@ -1274,7 +1276,7 @@ QA_RUN_SOURCE_SCHEMAS = (
 #: The versions whose score is to two decimals: the statement binds its whole
 #: percent, floored, on the run, and the score itself, in hundredths, on the
 #: service.
-QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9", "qa-run-report/10")
+QA_RUN_DECIMAL_SCHEMAS = ("qa-run-report/9", "qa-run-report/10", "qa-run-report/11")
 #: At most four digits: a longer one is no version this verifier counts.
 _QA_RUN_REPORT_VERSION = re.compile(r"qa-run-report/([1-9][0-9]{0,3})")
 #: The fields of one test a sealed QA run report did not judge, exactly.
@@ -2900,7 +2902,7 @@ def _floor_problem(sealed: dict, version: str) -> Failure | None:
     if sealed.get("seal_floor") != SEAL_FLOOR:
         return Failure(f"does not state that it was sealed at grade {SEAL_FLOOR} or better", "statement_version")
     failed = sealed.get("failed_tests")
-    if version == SEAL_STATEMENT_WITH_TEST_IDS:
+    if version in STATEMENTS_WITH_TEST_IDS:
         kinds = ("suite",) if sealed.get("verification") == "self_attested" else ("uts",)
         problem = _test_refs_problem(failed, kinds)
         if problem is not None:
@@ -3028,7 +3030,7 @@ def seal_floor_findings(statement: dict) -> tuple[list[str], list[Failure]]:
         return [], []
     lines: list[str] = []
     failures: list[Failure] = []
-    if version == SEAL_STATEMENT_WITH_TEST_IDS:
+    if version in STATEMENTS_WITH_TEST_IDS:
         problem = _test_id_key_problem(statement)
         if problem is not None:
             return [], [problem.under("the signed statement is refused by its content: it ")]
@@ -3174,7 +3176,12 @@ def _test_id_key_problem(statement: dict) -> Failure | None:
     """Why a seal-statement/8 does not state exactly its fields and a key id
     of the key its test ids were derived under, or ``None``. Anything else
     in its place, key material included, is refused unread."""
-    if set(statement) != SEAL_STATEMENT_8_FIELDS:
+    fields = set(SEAL_STATEMENT_8_FIELDS)
+    if statement.get("schema_id") == SEAL_STATEMENT_WITH_QA_GRADE:
+        fields.add("qa_grade_schema")
+        if statement.get("qa_grade_schema") != "qa-run-report/11":
+            return Failure("the seal must identify its QA grade as qa-run-report/11", "statement_version")
+    if set(statement) != fields:
         return Failure("does not state exactly the fields of a seal-statement/8", "statement_version")
     key = statement["test_id_key"]
     if not (isinstance(key, str) and _TEST_ID_KEY.fullmatch(key)):
@@ -3213,7 +3220,7 @@ def _not_judged_problem(sealed: dict, version: str) -> Failure | None:
     and names as many; null is a count the grade does not state (given before
     the count existed): it names none, totals none, and bears no A+."""
     names = sealed.get("not_judged_tests")
-    if version == SEAL_STATEMENT_WITH_TEST_IDS:
+    if version in STATEMENTS_WITH_TEST_IDS:
         kinds = ("suite",) if sealed["verification"] == "self_attested" else ("uts", "suite")
         problem = _test_refs_problem(names, kinds)
         if problem is not None:
@@ -3231,7 +3238,7 @@ def _not_judged_problem(sealed: dict, version: str) -> Failure | None:
         if set(names) & set(sealed["failed_tests"]):
             return Failure("a test it names not judged is also named failed", "not_judged")
     tiers = sealed.get("not_run_tiers")
-    problem = (_not_run_tiers_8_problem(tiers) if version == SEAL_STATEMENT_WITH_TEST_IDS
+    problem = (_not_run_tiers_8_problem(tiers) if version in STATEMENTS_WITH_TEST_IDS
                else _not_run_tiers_problem(tiers))
     if problem is not None:
         return problem
@@ -3275,7 +3282,7 @@ def _not_judged_lines(label: str, sealed: dict, version: str) -> list[str]:
     total = sealed["not_judged_count"]
     noun = "test" if total == 1 else "tests"
     lines = [f"      {label}: {total} {noun} not judged (out of the score, never A+)"]
-    if version == SEAL_STATEMENT_WITH_TEST_IDS:
+    if version in STATEMENTS_WITH_TEST_IDS:
         lines += [f"      {label}: not measured {_test_text(test)}" for test in sealed["not_judged_tests"]]
         lines += [f"      {label}: {tier['module_id']} · {tier['tier']}: {tier['count']} checks not run"
                   for tier in sealed["not_run_tiers"]]
@@ -3338,7 +3345,9 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
     finished, and the grade the statement carries (letter, score, counts), with
     the UTS reds named in ``failed_tests`` and the emitted suite's apart."""
     run = sealed.get("qa_run")
-    fields = _QA_RUN_8_FIELDS if version == SEAL_STATEMENT_WITH_TEST_IDS else _QA_RUN_FIELDS
+    fields = _QA_RUN_8_FIELDS if version in STATEMENTS_WITH_TEST_IDS else _QA_RUN_FIELDS
+    if version == SEAL_STATEMENT_WITH_QA_GRADE:
+        fields = fields | {"terminal_grade"}
     if not (isinstance(run, dict) and set(run) == fields):
         return Failure("rests on a QA run it does not state exactly", "qa_run_binding")
     if not (isinstance(run["qa_run_id"], str) and _UUID.fullmatch(run["qa_run_id"])):
@@ -3347,10 +3356,20 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
         return Failure("names no attempt of its QA run", "qa_run_binding")
     if not (_whole(run["modules"]) and run["modules"] >= 1):
         return Failure("states no count of the modules its QA run measured", "qa_run_binding")
-    if version == SEAL_STATEMENT_WITH_TEST_IDS:
+    if version in STATEMENTS_WITH_TEST_IDS:
         if run["report_schema_id"] != QA_RUN_REPORT_SEALED:
             return Failure(f"names a QA run report that is not a {QA_RUN_REPORT_SEALED}", "qa_run_binding")
-        if run["source_schema_id"] not in QA_RUN_SOURCE_SCHEMAS:
+        if version == SEAL_STATEMENT_WITH_QA_GRADE:
+            grade = run["terminal_grade"]
+            if (run["source_schema_id"] != "qa-run-report/11" or run["letter"] not in ("A+", "A")
+                    or not isinstance(grade, dict) or grade.get("letter") != run["letter"]
+                    or not isinstance(grade.get("security"), dict)
+                    or grade["security"].get("state") not in ("measured", "not_applicable")
+                    or grade.get("decided_by") not in ("coverage", "security_coverage", "unjudged_gates", "unjudged_tests")
+                    or not isinstance(grade.get("explanation"), str) or not grade["explanation"].strip()
+                    or grade.get("score_hundredths") != sealed.get("qa_score_hundredths")):
+                return Failure("a new seal requires a terminal QA grade of A or better", "qa_run_binding")
+        elif run["source_schema_id"] not in QA_RUN_SOURCE_SCHEMAS:
             return Failure(_unknown_source(run["source_schema_id"]), "qa_run_binding")
     elif run["report_schema_id"] not in QA_RUN_REPORT_SCHEMAS:
         return Failure(f"names a QA run report of an unknown version {run['report_schema_id']!r}", "qa_run_binding")
@@ -3855,6 +3874,15 @@ def _report_failures(label: str, sealed: dict, data: bytes) -> list[Failure]:
         Failure(f"{label}: the QA run report states {what} {stated!r}, the seal {signed!r}", "evidence_tampered")
         for what, stated, signed in pairs if stated != signed
     ]
+    if run.get("source_schema_id") == "qa-run-report/11":
+        terminal = report.get("terminal_grade")
+        signed_grade = dict(terminal) if isinstance(terminal, dict) else {}
+        for key in ("score", "coverage", "security_coverage"):
+            value = signed_grade.pop(key + "_percent", None)
+            signed_grade[key + "_hundredths"] = _score_hundredths(value)
+        if (not isinstance(terminal, dict) or signed_grade != run.get("terminal_grade")
+                or terminal.get("letter") != run["letter"] or terminal.get("score_percent") != report.get("score_percent")):
+            failures.append(Failure(f"{label}: the terminal QA grade disagrees with the seal", "evidence_tampered"))
     if failures:
         return failures
     measured = report.get("modules")

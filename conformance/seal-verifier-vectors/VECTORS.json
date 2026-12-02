@@ -580,7 +580,7 @@
       "key_class": "fixture",
       "keys": "keys.fixture.json",
       "reason_classes": [
-        "unknown_version"
+        "statement_version"
       ],
       "seal": "v9_unknown_version/seal"
     },
@@ -1195,6 +1195,86 @@
       "keys": "keys.fixture.json",
       "reason_classes": [],
       "seal": "v8_qa_run_graded_as_measured/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_compile_at_the_seal_floor/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "VERIFIED",
+      "id": "v9_compile_at_the_seal_floor",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v9_compile_at_the_seal_floor/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_grade_over_the_applicable_tests/downloads/app.json"
+      },
+      "evidence": "v9_qa_grade_over_the_applicable_tests/evidence",
+      "expect": "VERIFIED",
+      "id": "v9_qa_grade_over_the_applicable_tests",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v9_qa_grade_over_the_applicable_tests/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_security_missing/downloads/app.json"
+      },
+      "evidence": "v9_qa_security_missing/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_security_missing",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "qa_run_binding"
+      ],
+      "seal": "v9_qa_security_missing/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_below_floor/downloads/app.json"
+      },
+      "evidence": "v9_qa_below_floor/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_below_floor",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "grade_floor"
+      ],
+      "seal": "v9_qa_below_floor/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_changed_coverage/downloads/app.json"
+      },
+      "evidence": "v9_qa_changed_coverage/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_changed_coverage",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "evidence_tampered"
+      ],
+      "seal": "v9_qa_changed_coverage/seal"
+    },
+    {
+      "downloads": {
+        "app": "v10_unknown_version/downloads/app.json"
+      },
+      "evidence": null,
+      "expect": "FAILED",
+      "id": "v10_unknown_version",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "unknown_version"
+      ],
+      "seal": "v10_unknown_version/seal"
     }
   ]
 }
