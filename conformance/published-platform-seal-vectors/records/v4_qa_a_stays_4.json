@@ -1,0 +1,47 @@
+{
+  "platform": {
+    "qa_score_hundredths": 10000,
+    "spec_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "spec_version": 1,
+    "verification": "devmatrix"
+  },
+  "run_by": "devmatrix",
+  "schema": "published-platform-seal/4",
+  "seal_class": "sealed",
+  "seal_hash": "2b8d75a7a2aa9e18f18da4c5758484c2c159d0d08e44c696c029df5d375b5de7",
+  "seal_public_key": {
+    "key_id": "seal-fixture",
+    "public_key_b64": "fzMIQE8fUWtiQ9vqxJySY4YTr6KffmbuJrAU+/f8p1I="
+  },
+  "seal_signature": {
+    "algorithm": "Ed25519",
+    "key_id": "seal-fixture",
+    "signature_b64": "4gf+oLHgPBztxr+CBugPAchaaCJGB1C4W3uh2z12godv7wpPvRyu6NFHqT5jNEtxclN3cy9r6WOT8rAbBd4jDA=="
+  },
+  "sealed_at": "2026-11-23T10:00:00Z",
+  "services": [
+    {
+      "basis": "qa_run",
+      "build_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "evidence_content_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "evidence_key_id": "compiler-fixture",
+      "failed": 0,
+      "fingerprint_attestation": {
+        "document_sha256": "sha256:f8d2169480c95dfa0ef8548b85a0cf91ae88e7f4b1a9244fe920e1bfc553181d",
+        "reproducible_sha256": "sha256:71fab59706f6803f99ec69ceb90210759f9a292532c0afa1e43dbca0716215bd"
+      },
+      "grade": "A",
+      "merkle_root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "not_judged": 2,
+      "proven_not_applicable": 1,
+      "qa_score_hundredths": 10000,
+      "seal_floor": "A",
+      "self_attested_grade": null,
+      "spec_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "spec_version": 1,
+      "verification": "devmatrix"
+    }
+  ],
+  "statement_schema_id": "seal-statement/9",
+  "statement_sha256": "01d58f4b88b2d58aa74a331e3d333009027fa23a96987665807d01ae2eed77d0"
+}

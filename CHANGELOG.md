@@ -14,6 +14,16 @@
 
 ## Verifier
 
+- **A published seal at B for failed tests is read.** `published-platform-seal/5`
+  is the record of a `seal-statement/9` seal one of whose services a QA run
+  graded B only because tests failed outside the security categories: as `/4`,
+  and each service states why it is sealed below the floor (`below_floor_for`)
+  and how many tests of the delivered suite failed (`emitted_failed`). A D, a B
+  that does not say it is for failed tests, a B naming no failed test, and a
+  `/5` with no service below the floor are refused; a seal at A or better is
+  still a `/4`. `published-platform-seal/1` to `/4` are read as before. The
+  published records the verifier is held to are in
+  `conformance/published-platform-seal-vectors/`.
 - **This verifier and the one every seal bundle carries reach one verdict.**
   Newly refused here: a service's evidence signature that does not verify with
   the key the seal states; a service or a build listed twice; a platform or

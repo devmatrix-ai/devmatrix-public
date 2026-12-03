@@ -1314,17 +1314,33 @@ PUBLISHED_PLATFORM_SEAL_V3 = "published-platform-seal/3"
 #: its grade rests on (``basis``) and how many of its tests were proven not
 #: applicable (``proven_not_applicable``), or null when it does not state them.
 PUBLISHED_PLATFORM_SEAL_V4 = "published-platform-seal/4"
+#: The record of a seal-statement/9 seal one of whose services a QA run
+#: graded B only because tests failed outside the security categories: as /4,
+#: and every service states why it is sealed below the floor
+#: (``below_floor_for``: ``failed_tests``, or null at the floor or above) and
+#: how many tests of the delivered suite failed in the QA run it rests on
+#: (``emitted_failed``, null when it rests on no QA run). A seal with no
+#: service below the floor is published as /4, never as /5.
+PUBLISHED_PLATFORM_SEAL_V5 = "published-platform-seal/5"
+#: Why a service of a /5 record is sealed below the floor: its QA run's grade
+#: is B only because tests failed outside the security categories.
+BELOW_FLOOR_FOR = ("failed_tests",)
+#: The grades a /5 record states: the floor and above, and B.
+PUBLISHED_V5_GRADES = (*SEALABLE_GRADES, "B")
 #: The seal statements each record version is published from.
 PLATFORM_SEAL_STATEMENTS = {
     PUBLISHED_PLATFORM_SEAL_V1: ("seal-statement/3", "seal-statement/4"),
     PUBLISHED_PLATFORM_SEAL_V2: (SEAL_STATEMENT_WITH_FLOOR,),
     PUBLISHED_PLATFORM_SEAL_V3: (SEAL_STATEMENT_WITH_NOT_JUDGED,),
     PUBLISHED_PLATFORM_SEAL_V4: SEAL_STATEMENTS_WITH_BASIS,
+    PUBLISHED_PLATFORM_SEAL_V5: (SEAL_STATEMENT_WITH_QA_GRADE,),
 }
+#: The record versions that state what every grade rests on.
+PLATFORM_SEALS_WITH_BASIS = (PUBLISHED_PLATFORM_SEAL_V4, PUBLISHED_PLATFORM_SEAL_V5)
 #: The record versions that state the grade floor and the failed count.
-PLATFORM_SEALS_WITH_FLOOR = (PUBLISHED_PLATFORM_SEAL_V2, PUBLISHED_PLATFORM_SEAL_V3, PUBLISHED_PLATFORM_SEAL_V4)
+PLATFORM_SEALS_WITH_FLOOR = (PUBLISHED_PLATFORM_SEAL_V2, PUBLISHED_PLATFORM_SEAL_V3, *PLATFORM_SEALS_WITH_BASIS)
 #: The record versions that count the tests not judged.
-PLATFORM_SEALS_WITH_NOT_JUDGED = (PUBLISHED_PLATFORM_SEAL_V3, PUBLISHED_PLATFORM_SEAL_V4)
+PLATFORM_SEALS_WITH_NOT_JUDGED = (PUBLISHED_PLATFORM_SEAL_V3, *PLATFORM_SEALS_WITH_BASIS)
 #: Who measured a sealed platform, as the record states it, and who ran its tests.
 VERIFICATION_OF_RUN_BY = {"devmatrix": "devmatrix", "self_attested": "client"}
 _HEX64_ONLY = re.compile(r"[0-9a-f]{64}")
@@ -1425,6 +1441,25 @@ _SEALED_SERVICE_V4 = _object({
     "basis": _one_of(tuple(MEASURER_OF_BASIS)),
     "proven_not_applicable": _or_null(_count),
 })
+_SEALED_SERVICE_V5 = _object({
+    **_SERVICE_COMMON,
+    "grade": _or_null(_one_of(PUBLISHED_V5_GRADES)),
+    "self_attested_grade": _or_null(_object({
+        "letter": _one_of(SEALABLE_GRADES),
+        "score_percent": _count_upto(100),
+        "passed": _count,
+        "applicable": _count,
+        "listed_not_emitted": _count,
+        "listed_declared_skips": _count,
+    })),
+    "seal_floor": _one_of((SEAL_FLOOR,)),
+    "failed": _count,
+    "not_judged": _or_null(_count),
+    "basis": _one_of(tuple(MEASURER_OF_BASIS)),
+    "proven_not_applicable": _or_null(_count),
+    "below_floor_for": _or_null(_one_of(BELOW_FLOOR_FOR)),
+    "emitted_failed": _or_null(_count),
+})
 
 
 def _platform_seal_record(schema: str, service: Check) -> Check:
@@ -1461,6 +1496,7 @@ PLATFORM_SEAL_SCHEMAS: Mapping[str, Check] = {
     PUBLISHED_PLATFORM_SEAL_V2: _platform_seal_record(PUBLISHED_PLATFORM_SEAL_V2, _SEALED_SERVICE_V2),
     PUBLISHED_PLATFORM_SEAL_V3: _platform_seal_record(PUBLISHED_PLATFORM_SEAL_V3, _SEALED_SERVICE_V3),
     PUBLISHED_PLATFORM_SEAL_V4: _platform_seal_record(PUBLISHED_PLATFORM_SEAL_V4, _SEALED_SERVICE_V4),
+    PUBLISHED_PLATFORM_SEAL_V5: _platform_seal_record(PUBLISHED_PLATFORM_SEAL_V5, _SEALED_SERVICE_V5),
 }
 
 
@@ -1502,15 +1538,44 @@ def _measurer_refusal(record: dict) -> str | None:
             letter = service["grade"] if client_grade is None else client_grade["letter"]
             if letter == "A+" and service["not_judged"] != 0:
                 return f"{where}: is graded A+ beside tests not judged, or beside a count it does not state"
-        if record["schema"] == PUBLISHED_PLATFORM_SEAL_V4:
+        if record["schema"] in PLATFORM_SEALS_WITH_BASIS:
             if MEASURER_OF_BASIS[service["basis"]] != measurer:
                 return f"{where}.basis: rests on {service['basis']}, which {measurer} does not measure"
             if service["basis"] == "compile" and service["proven_not_applicable"] is not None:
                 return f"{where}.proven_not_applicable: rests on the compile and states a count of proofs"
             if service["basis"] != "compile" and letter == "A+" and service["proven_not_applicable"] is None:
                 return f"{where}: is graded A+ beside tests proven not applicable it does not state"
-    if record["schema"] == PUBLISHED_PLATFORM_SEAL_V4 and not by_devmatrix and len(record["services"]) != 1:
+        if record["schema"] == PUBLISHED_PLATFORM_SEAL_V5:
+            refusal = _below_floor_refusal(service, letter, where)
+            if refusal is not None:
+                return refusal
+    if record["schema"] in PLATFORM_SEALS_WITH_BASIS and not by_devmatrix and len(record["services"]) != 1:
         return "platform seal.services: a self-attested seal is one build"
+    if record["schema"] == PUBLISHED_PLATFORM_SEAL_V5 and not any(
+            service["below_floor_for"] is not None for service in record["services"]):
+        return (f"platform seal.services: no service is sealed below the floor; such a seal is published as "
+                f"{PUBLISHED_PLATFORM_SEAL_V4}")
+    return None
+
+
+def _below_floor_refusal(service: dict, letter: object, where: str) -> str | None:
+    """Why one service of a /5 record does not state its grade below the
+    floor as it was sealed, or ``None``: B, and only B, is sealed below the
+    floor, for failed tests (``below_floor_for``), on a QA run on DevMatrix,
+    naming at least one failed test; ``emitted_failed`` is stated beside a QA
+    run and only there."""
+    below = service["below_floor_for"]
+    on_qa_run = service["basis"] == "qa_run"
+    if (service["emitted_failed"] is not None) != on_qa_run:
+        return f"{where}.emitted_failed: is stated exactly when the service rests on a QA run"
+    if (letter == "B") != (below is not None):
+        return f"{where}.below_floor_for: is stated exactly when the service is graded B"
+    if below is None:
+        return None
+    if not on_qa_run:
+        return f"{where}.below_floor_for: a grade below the floor is sealed only on a QA run on DevMatrix"
+    if service["failed"] + service["emitted_failed"] < 1:
+        return f"{where}: is graded B for failed tests and names none"
     return None
 
 
@@ -1526,6 +1591,9 @@ def check_published_platform_seal(payload: dict, keys: list[dict], accept: str =
     keys.json publishes for that ``key_id``, whose window holds ``sealed_at``.
     From ``/2`` every service is graded at the seal floor or above and, when
     the client ran its tests, ``failed`` is every test that did not pass.
+    From ``/5`` a service a QA run on DevMatrix graded B only for failed tests
+    outside the security categories is sealed at that B, and says so
+    (``_below_floor_refusal``).
     """
     schema = payload.get("schema")
     check = PLATFORM_SEAL_SCHEMAS.get(schema) if isinstance(schema, str) else None
@@ -1565,17 +1633,23 @@ def check_published_platform_seal(payload: dict, keys: list[dict], accept: str =
             grade = service["self_attested_grade"]
             letter = service["grade"] if grade is None else grade["letter"]
             lines.append(
-                f"[OK] platform seal: services[{index}] graded {letter}, sealed at grade "
-                f"{service['seal_floor']} or better, {service['failed']} failed test(s)"
+                f"[OK] platform seal: services[{index}] graded {letter}, "
+                f"{_sealed_at(letter, service['seal_floor'])}, {service['failed']} failed test(s)"
             )
             if schema in PLATFORM_SEALS_WITH_NOT_JUDGED:
                 lines.append(f"      platform seal: services[{index}]: {_published_not_judged_line(service['not_judged'])}")
-            if schema == PUBLISHED_PLATFORM_SEAL_V4:
+            if schema in PLATFORM_SEALS_WITH_BASIS:
                 proven = service["proven_not_applicable"]
                 said = PROOFS_NOT_STATED if proven is None else (
                     f"{proven} {'test' if proven == 1 else 'tests'} proven not applicable (the signed statement names them)"
                 )
                 lines.append(f"      platform seal: services[{index}]: rests on {service['basis']}; {said}")
+            if schema == PUBLISHED_PLATFORM_SEAL_V5 and service["emitted_failed"] is not None:
+                emitted = service["emitted_failed"]
+                lines.append(
+                    f"      platform seal: services[{index}]: {emitted} failed {'test' if emitted == 1 else 'tests'} "
+                    "of the delivered suite (the signed statement names them)"
+                )
     return lines
 
 

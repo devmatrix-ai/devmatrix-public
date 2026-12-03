@@ -1,0 +1,56 @@
+{
+  "key_class": "fixture",
+  "keys": "../seal-verifier-vectors/keys.fixture.json",
+  "schema": "published-platform-seal-vectors/1",
+  "vectors": [
+    {
+      "expect": "VERIFIED",
+      "from_seal_vector": "v9_qa_b_for_failed_tests",
+      "id": "v5_qa_b_for_failed_tests",
+      "record": "records/v5_qa_b_for_failed_tests.json",
+      "refused_at": null
+    },
+    {
+      "expect": "VERIFIED",
+      "from_seal_vector": "v9_qa_grade_over_the_applicable_tests",
+      "id": "v4_qa_a_stays_4",
+      "record": "records/v4_qa_a_stays_4.json",
+      "refused_at": null
+    },
+    {
+      "expect": "FAILED",
+      "from_seal_vector": null,
+      "id": "v5_b_names_no_failed_test",
+      "record": "records/v5_b_names_no_failed_test.json",
+      "refused_at": "platform seal.services[0]"
+    },
+    {
+      "expect": "FAILED",
+      "from_seal_vector": null,
+      "id": "v5_d",
+      "record": "records/v5_d.json",
+      "refused_at": "platform seal.services[0].grade"
+    },
+    {
+      "expect": "FAILED",
+      "from_seal_vector": null,
+      "id": "v5_b_not_for_failed_tests",
+      "record": "records/v5_b_not_for_failed_tests.json",
+      "refused_at": "platform seal.services[0].below_floor_for"
+    },
+    {
+      "expect": "FAILED",
+      "from_seal_vector": null,
+      "id": "v5_no_service_below_the_floor",
+      "record": "records/v5_no_service_below_the_floor.json",
+      "refused_at": "platform seal.services"
+    },
+    {
+      "expect": "FAILED",
+      "from_seal_vector": null,
+      "id": "v4_b",
+      "record": "records/v4_b.json",
+      "refused_at": "platform seal.services[0].grade"
+    }
+  ]
+}

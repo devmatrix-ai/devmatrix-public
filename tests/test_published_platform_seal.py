@@ -3,7 +3,9 @@
 ``published-platform-seal/1`` is the record of a ``seal-statement/3`` or
 ``/4`` seal. ``published-platform-seal/2`` is the record of a
 ``seal-statement/5`` seal: every service is graded A or better, states the
-grade floor it was sealed at and how many of its tests failed. Either way the
+grade floor it was sealed at and how many of its tests failed. From
+``published-platform-seal/5`` a service a QA run graded B only for failed
+tests outside the security categories is sealed at that B. Either way the
 seal key it names has to be a seal-signing key keys.json publishes.
 
 The documents and keys are made in the test, so keys.json is not touched.
@@ -254,8 +256,8 @@ class APublishedPlatformSeal(unittest.TestCase):
 
     def test_an_unknown_record_version(self) -> None:
         record = _record_v2()
-        record["schema"] = "published-platform-seal/5"
-        self._refused(record, "unknown platform seal schema 'published-platform-seal/5'")
+        record["schema"] = "published-platform-seal/6"
+        self._refused(record, "unknown platform seal schema 'published-platform-seal/6'")
 
 
 def _record_v3(*not_judged: int | None) -> dict:
@@ -387,6 +389,99 @@ class APublishedPlatformSealOfStatement7(unittest.TestCase):
         record = _record_v3()
         record["statement_schema_id"] = "seal-statement/7"
         self._refused(record, "platform seal.statement_schema_id: is not one of its declared values")
+
+
+def _record_v5() -> dict:
+    """A published-platform-seal/5 of a seal-statement/9, measured by
+    DevMatrix: services[0] rests on a QA run graded B for failed tests outside
+    the security categories (one UTS test and one of the delivered suite
+    failed), services[1] on its compile at A."""
+    record = _record_v4(("qa_run", 2), ("compile", None))
+    record.update(schema="published-platform-seal/5", statement_schema_id="seal-statement/9")
+    below, at_floor = record["services"]
+    below.update(grade="B", failed=1, below_floor_for="failed_tests", emitted_failed=1)
+    at_floor.update(below_floor_for=None, emitted_failed=None)
+    return record
+
+
+class APublishedPlatformSealOfABForFailedTests(unittest.TestCase):
+    """``published-platform-seal/5``: as /4, and a service a QA run on
+    DevMatrix graded B only for failed tests outside the security categories
+    is sealed at that B, says why (``below_floor_for``) and counts the failed
+    tests of the delivered suite (``emitted_failed``). A D, a B that does not
+    say it is for failed tests, and a B naming no failed test are refused; a
+    record with no service below the floor is a /4."""
+
+    _refused = APublishedPlatformSeal._refused
+
+    def test_a_b_for_failed_tests_is_read_as_sealed_at_b(self) -> None:
+        lines = vf.check_published_platform_seal(_record_v5(), _keys())
+        self.assertIn("published-platform-seal/5 of a seal-statement/9", lines[0])
+        self.assertIn(
+            "services[0] graded B, sealed at grade B for failed tests outside the security categories, "
+            "below the grade A, 1 failed test(s)", lines[2])
+        self.assertIn("services[0]: 1 failed test of the delivered suite (the signed statement names them)", lines[5])
+        self.assertIn("services[1] graded A, sealed at grade A or better, 2 failed test(s)", lines[6])
+
+    def test_a_b_naming_no_failed_test(self) -> None:
+        """MUT-RED: the named-failure check of /5 removed."""
+        record = _record_v5()
+        record["services"][0].update(failed=0, emitted_failed=0)
+        self._refused(record, "platform seal.services[0]: is graded B for failed tests and names none")
+        record["services"][0]["emitted_failed"] = 1
+        vf.check_published_platform_seal(record, _keys())
+
+    def test_a_d_or_a_c(self) -> None:
+        for letter in ("D", "C", "F"):
+            with self.subTest(letter=letter):
+                record = _record_v5()
+                record["services"][0]["grade"] = letter
+                self._refused(record, "platform seal.services[0].grade: is not one of its declared values")
+
+    def test_a_b_that_does_not_say_it_is_for_failed_tests(self) -> None:
+        """MUT-RED: the B-iff-below_floor_for check removed."""
+        record = _record_v5()
+        record["services"][0]["below_floor_for"] = None
+        self._refused(record, "platform seal.services[0].below_floor_for: is stated exactly when the service is graded B")
+        record = _record_v5()
+        record["services"][1]["below_floor_for"] = "failed_tests"
+        self._refused(record, "platform seal.services[1].below_floor_for: is stated exactly when the service is graded B")
+        record = _record_v5()
+        record["services"][0]["below_floor_for"] = "coverage"
+        self._refused(record, "platform seal.services[0].below_floor_for: is not one of its declared values")
+
+    def test_a_b_on_another_basis_than_a_qa_run(self) -> None:
+        record = _record_v5()
+        record["services"][0].update(basis="compile", proven_not_applicable=None, emitted_failed=None)
+        self._refused(record, "a grade below the floor is sealed only on a QA run on DevMatrix")
+        record = _record_v5()
+        record["services"][1]["emitted_failed"] = 0
+        self._refused(record, "platform seal.services[1].emitted_failed: is stated exactly when the service rests on a QA run")
+
+    def test_a_client_grade_of_b(self) -> None:
+        record = _by_the_client(_record_v5())
+        record["services"] = record["services"][:1]
+        record["services"][0].update(basis="client_run", proven_not_applicable=1, emitted_failed=None,
+                                     failed=2, below_floor_for="failed_tests")
+        record["services"][0]["self_attested_grade"]["letter"] = "B"
+        self._refused(record, "platform seal.services[0].self_attested_grade.letter: is not one of its declared values")
+
+    def test_a_record_with_no_service_below_the_floor(self) -> None:
+        """MUT-RED: the at-least-one-B check removed (one seal, one record version)."""
+        record = _record_v5()
+        record["services"][0].update(grade="A", below_floor_for=None)
+        self._refused(record, "no service is sealed below the floor; such a seal is published as published-platform-seal/4")
+
+    def test_a_b_in_an_earlier_record_or_from_another_statement(self) -> None:
+        record = _record_v4()
+        record["services"][0]["grade"] = "B"
+        self._refused(record, "platform seal.services[0].grade: is not one of its declared values")
+        record = _record_v5()
+        record["statement_schema_id"] = "seal-statement/8"
+        self._refused(record, "platform seal.statement_schema_id: is not one of its declared values")
+        record = _record_v5()
+        del record["services"][0]["emitted_failed"]
+        self._refused(record, "platform seal.services[0]")
 
 
 class TheCommandOnAPublishedPlatformSeal(unittest.TestCase):

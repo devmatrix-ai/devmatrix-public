@@ -1,0 +1,49 @@
+{
+  "platform": {
+    "qa_score_hundredths": 9600,
+    "spec_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "spec_version": 1,
+    "verification": "devmatrix"
+  },
+  "run_by": "devmatrix",
+  "schema": "published-platform-seal/5",
+  "seal_class": "sealed",
+  "seal_hash": "eb1e649e27734ad51f4a67353863b1bd8ecd237a97a42f85b3bfb42056659894",
+  "seal_public_key": {
+    "key_id": "seal-fixture",
+    "public_key_b64": "fzMIQE8fUWtiQ9vqxJySY4YTr6KffmbuJrAU+/f8p1I="
+  },
+  "seal_signature": {
+    "algorithm": "Ed25519",
+    "key_id": "seal-fixture",
+    "signature_b64": "bO7A11XrENDhXfrUSohaPOgcdvyJ8IKRcxKmEgZsyadE0rBv1JCZneaFq8wywvJ2qqn4KX+i/mQBK9wM32BBCw=="
+  },
+  "sealed_at": "2026-11-23T10:00:00Z",
+  "services": [
+    {
+      "basis": "qa_run",
+      "below_floor_for": null,
+      "build_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "emitted_failed": 0,
+      "evidence_content_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "evidence_key_id": "compiler-fixture",
+      "failed": 1,
+      "fingerprint_attestation": {
+        "document_sha256": "sha256:f8d2169480c95dfa0ef8548b85a0cf91ae88e7f4b1a9244fe920e1bfc553181d",
+        "reproducible_sha256": "sha256:71fab59706f6803f99ec69ceb90210759f9a292532c0afa1e43dbca0716215bd"
+      },
+      "grade": "B",
+      "merkle_root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "not_judged": 1,
+      "proven_not_applicable": 1,
+      "qa_score_hundredths": 9600,
+      "seal_floor": "A",
+      "self_attested_grade": null,
+      "spec_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "spec_version": 1,
+      "verification": "devmatrix"
+    }
+  ],
+  "statement_schema_id": "seal-statement/9",
+  "statement_sha256": "5fb72d05ba9a7f13c70099ad3fe1739b800f227c6cb12b6ab076150299ea19cc"
+}
