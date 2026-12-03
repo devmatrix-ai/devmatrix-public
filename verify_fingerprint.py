@@ -2892,13 +2892,33 @@ def _whole(value: object) -> bool:
     return type(value) is int and 0 <= value <= _MAX_COUNT
 
 
+def _sealed_at(letter: object, floor: str) -> str:
+    """What a verified service was sealed at, in words: the floor, or B
+    below it for failed tests outside the security categories alone."""
+    if letter in SEALABLE_GRADES:
+        return f"sealed at grade {floor} or better"
+    return f"sealed at grade {letter} for failed tests outside the security categories, below the grade {floor}"
+
+
+def _seals_on_failed_tests(grade: object) -> bool:
+    """Whether a seal-statement/9 QA run's terminal grade is B only because
+    tests failed outside the security categories: its coverage and security
+    coverage at A or better, its failures ceiling B (a failed security test
+    makes it D). Such a run is sealed at B, its failed tests named."""
+    return (isinstance(grade, dict) and grade.get("letter") == "B" and grade.get("decided_by") == "failures"
+            and grade.get("failure_ceiling") == "B" and grade.get("coverage_letter") in ("A+", "A")
+            and grade.get("security_letter") in (None, "A+", "A"))
+
+
 def _floor_problem(sealed: dict, version: str) -> Failure | None:
     """Why one service of a seal-statement/5 does not state the grade floor
     it was sealed at and every test that failed, or ``None``: the floor is
     ``SEAL_FLOOR``, the grade (DevMatrix's, or the client's when the client
     ran the tests) is at it or above, and the failed tests are names, each
     once and in order; a build the client tested names exactly the tests
-    that did not pass."""
+    that did not pass. From seal-statement/9 a service a QA run graded B only
+    for failed tests outside the security categories is sealed at that B
+    (``_seals_on_failed_tests``)."""
     if sealed.get("seal_floor") != SEAL_FLOOR:
         return Failure(f"does not state that it was sealed at grade {SEAL_FLOOR} or better", "statement_version")
     failed = sealed.get("failed_tests")
@@ -2921,7 +2941,11 @@ def _floor_problem(sealed: dict, version: str) -> Failure | None:
             return Failure("is self-attested and its test counts do not hold", "statement_version")
         if len(failed) != applicable - passed:
             return Failure("is self-attested and its failed tests are not every test that did not pass", "statement_version")
-    if letter not in SEALABLE_GRADES:
+    run = sealed.get("qa_run")
+    on_failed_tests = (version == SEAL_STATEMENT_WITH_QA_GRADE and sealed.get("basis") == "qa_run"
+                       and isinstance(run, dict) and run.get("letter") == letter
+                       and _seals_on_failed_tests(run.get("terminal_grade")))
+    if letter not in SEALABLE_GRADES and not on_failed_tests:
         return Failure(f"is graded {letter!r}, below the grade {SEAL_FLOOR} it was sealed at", "grade_floor")
     return None
 
@@ -3060,15 +3084,17 @@ def seal_floor_findings(statement: dict) -> tuple[list[str], list[Failure]]:
             continue
         failed = sealed["failed_tests"]
         if sealed["verification"] == "devmatrix":
+            letter = sealed["grade"]
             account = f"graded {sealed['grade']} (score {sealed.get('qa_score_hundredths')} hundredths), measured by DevMatrix"
         else:
             grade = sealed["self_attested_grade"]
+            letter = grade["letter"]
             account = (
                 f"graded {grade['letter']} ({grade.get('score_percent')}%), self-attested: "
                 f"{grade['passed']}/{grade['applicable']} tests passed on the client's machine"
             )
         lines.append(
-            f"[OK] {label}: {account}; sealed at grade {SEAL_FLOOR} or better, {len(failed)} failed test(s)"
+            f"[OK] {label}: {account}; {_sealed_at(letter, SEAL_FLOOR)}, {len(failed)} failed test(s)"
         )
         lines += [f"      {label}: failed {_test_text(test)}" for test in failed]
         if version in SEAL_STATEMENTS_WITH_NOT_JUDGED:
@@ -3361,14 +3387,21 @@ def _qa_run_problem(sealed: dict, version: str) -> Failure | None:
             return Failure(f"names a QA run report that is not a {QA_RUN_REPORT_SEALED}", "qa_run_binding")
         if version == SEAL_STATEMENT_WITH_QA_GRADE:
             grade = run["terminal_grade"]
-            if (run["source_schema_id"] != "qa-run-report/11" or run["letter"] not in ("A+", "A")
+            if (run["source_schema_id"] != "qa-run-report/11"
                     or not isinstance(grade, dict) or grade.get("letter") != run["letter"]
                     or not isinstance(grade.get("security"), dict)
                     or grade["security"].get("state") not in ("measured", "not_applicable")
-                    or grade.get("decided_by") not in ("coverage", "security_coverage", "unjudged_gates", "unjudged_tests")
+                    or not (
+                        (run["letter"] in ("A+", "A") and grade.get("decided_by") in (
+                            "coverage", "security_coverage", "unjudged_gates", "unjudged_tests"))
+                        or _seals_on_failed_tests(grade))
                     or not isinstance(grade.get("explanation"), str) or not grade["explanation"].strip()
                     or grade.get("score_hundredths") != sealed.get("qa_score_hundredths")):
-                return Failure("a new seal requires a terminal QA grade of A or better", "qa_run_binding")
+                return Failure(
+                    "a new seal requires a terminal QA grade of A or better, or B for failed tests alone",
+                    "qa_run_binding")
+            if run["letter"] == "B" and not (sealed.get("failed_tests") or run["emitted_failed_tests"]):
+                return Failure("is graded B for failed tests and names none", "qa_run_binding")
         elif run["source_schema_id"] not in QA_RUN_SOURCE_SCHEMAS:
             return Failure(_unknown_source(run["source_schema_id"]), "qa_run_binding")
     elif run["report_schema_id"] not in QA_RUN_REPORT_SCHEMAS:

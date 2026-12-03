@@ -1275,6 +1275,18 @@
         "unknown_version"
       ],
       "seal": "v10_unknown_version/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_b_for_failed_tests/downloads/app.json"
+      },
+      "evidence": "v9_qa_b_for_failed_tests/evidence",
+      "expect": "VERIFIED",
+      "id": "v9_qa_b_for_failed_tests",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [],
+      "seal": "v9_qa_b_for_failed_tests/seal"
     }
   ]
 }
