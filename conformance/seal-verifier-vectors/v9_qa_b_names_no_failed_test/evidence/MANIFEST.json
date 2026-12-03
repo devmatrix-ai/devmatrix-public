@@ -1,0 +1,32 @@
+{
+  "absent": [],
+  "files": [
+    {
+      "path": "proofs/00000000-0000-0000-0000-000000000060.json",
+      "sha256": "9d859955d7a56f11f0135024d8dcc0a624a1ee49af22f38d4e88a5453ab29c6e",
+      "size_bytes": 254
+    },
+    {
+      "path": "qa-runs/00000000-0000-0000-0000-000000000060/report.json",
+      "sha256": "050691eb6f9463781a88ec0a138d28eaed09499a2fa7e5726ddc45f975273350",
+      "size_bytes": 2062
+    },
+    {
+      "path": "seal-public-key.pem",
+      "sha256": "57bcd66d884c2be455d78f869d2af0d99eac2bf418802d5d8d9b819bb70fe90c",
+      "size_bytes": 113
+    },
+    {
+      "path": "seal-statement.json",
+      "sha256": "cc97caf6aa945fea9a2197fa97bf0b75eeb0ec0bea48c3edece39b5cc840c167",
+      "size_bytes": 2630
+    },
+    {
+      "path": "seal-statement.sig.b64",
+      "sha256": "528992a7eea381c3fc8fd0b6707d67cc7fb3c37aae7089ce4f072733439d5e1c",
+      "size_bytes": 89
+    }
+  ],
+  "schema": "seal-evidence-bundle/1",
+  "seal_hash": "8386fc606c907c83ff30cfc54e8807923a01f4a44693b27e4ed881d59d26e136"
+}

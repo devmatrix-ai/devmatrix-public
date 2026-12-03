@@ -1287,6 +1287,48 @@
       "keys": "keys.fixture.json",
       "reason_classes": [],
       "seal": "v9_qa_b_for_failed_tests/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_b_names_no_failed_test/downloads/app.json"
+      },
+      "evidence": "v9_qa_b_names_no_failed_test/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_b_names_no_failed_test",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "qa_run_binding"
+      ],
+      "seal": "v9_qa_b_names_no_failed_test/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_b_by_coverage_beside_failed_tests/downloads/app.json"
+      },
+      "evidence": "v9_qa_b_by_coverage_beside_failed_tests/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_b_by_coverage_beside_failed_tests",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "grade_floor"
+      ],
+      "seal": "v9_qa_b_by_coverage_beside_failed_tests/seal"
+    },
+    {
+      "downloads": {
+        "app": "v9_qa_b_by_security_coverage_beside_failed_tests/downloads/app.json"
+      },
+      "evidence": "v9_qa_b_by_security_coverage_beside_failed_tests/evidence",
+      "expect": "FAILED",
+      "id": "v9_qa_b_by_security_coverage_beside_failed_tests",
+      "key_class": "fixture",
+      "keys": "keys.fixture.json",
+      "reason_classes": [
+        "grade_floor"
+      ],
+      "seal": "v9_qa_b_by_security_coverage_beside_failed_tests/seal"
     }
   ]
 }
