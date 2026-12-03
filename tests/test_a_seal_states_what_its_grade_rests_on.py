@@ -909,7 +909,7 @@ class TheVerdictJson(unittest.TestCase):
 
         def unknown_version() -> tuple[OneBuild, object]:
             build = OneBuild()
-            build.statement["schema_id"] = "seal-statement/9"
+            build.statement["schema_id"] = "seal-statement/10"
             return build, None
 
         def signature() -> tuple[OneBuild, object]:
